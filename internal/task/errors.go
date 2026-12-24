@@ -8,6 +8,29 @@ import (
 	"aip/internal/adapter"
 )
 
+// sessionID returns the session id announced in the event stream.
+func sessionID(id string, spec *adapter.EventField) string {
+	if spec == nil {
+		return ""
+	}
+	lines, err := Events(id, 0)
+	if err != nil {
+		return ""
+	}
+	for _, line := range lines {
+		var ev map[string]any
+		if json.Unmarshal([]byte(line), &ev) != nil {
+			continue
+		}
+		if typ, _ := ev[spec.TypeField].(string); typ == spec.Type {
+			if s := lookup(ev, spec.Path); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
 // eventError returns the last error message found in the event stream.
 func eventError(id string, spec *adapter.ErrorEvents) string {
 	if spec == nil {

@@ -47,17 +47,19 @@ func init() {
 		Name: "run_task",
 		Description: "Run a headless coding-agent task (e.g. `codex exec`) as the given profile in cwd. " +
 			"Waits up to waitSec (default 600) and returns the task with lastMessage; if still running, poll get_task. " +
-			"Tasks per profile are limited by its maxParallel; extra tasks queue.",
+			"Tasks per profile are limited by its maxParallel; extra tasks queue. " +
+			"Set resumeTask to an earlier task id to continue its conversation (same profile; cwd/sandbox inherited).",
 		Schema: obj(map[string]any{
 			"profile":    str("Profile name from list_profiles ('default' = the tool's normal login)"),
 			"prompt":     str("Instructions for the agent"),
-			"cwd":        str("Absolute working directory"),
+			"cwd":        str("Absolute working directory (optional when resumeTask is set)"),
+			"resumeTask": str("Continue the session of this earlier task id"),
 			"tool":       str("Tool name (default codex)"),
 			"sandbox":    str("Sandbox mode, e.g. read-only (default) or workspace-write"),
 			"model":      str("Optional model override"),
 			"timeoutSec": num("Kill the task after this many seconds (default 3600)"),
 			"waitSec":    num("Seconds to wait for completion before returning (0 = return immediately)"),
-		}, "profile", "prompt", "cwd"),
+		}, "prompt"),
 		Handler: func(ctx context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
 			a, err := decode[struct {
 				task.Request
@@ -66,7 +68,7 @@ func init() {
 			if err != nil {
 				return nil, err
 			}
-			a.Request.Source = "mcp"
+			a.Request.Source = "mcp:" + ClientName(ctx)
 			t, err := svc.StartTask(a.Request, false)
 			if err != nil {
 				return nil, err
@@ -109,11 +111,12 @@ func init() {
 		Schema: obj(map[string]any{
 			"tool": str("Filter by tool"), "profile": str("Filter by profile"),
 			"status": str("queued | running | succeeded | failed | canceled | lost"), "limit": num("Max results (default 20)"),
+			"query": str("Search prompt text"), "source": str("cli | mcp | http"),
 		}),
 		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
 			a, err := decode[struct {
-				Tool, Profile, Status string
-				Limit                 int
+				Tool, Profile, Status, Query, Source string
+				Limit                                int
 			}](raw)
 			if err != nil {
 				return nil, err
@@ -121,7 +124,8 @@ func init() {
 			if a.Limit == 0 {
 				a.Limit = 20
 			}
-			return svc.Tasks(task.Filter{Tool: a.Tool, Profile: a.Profile, Status: task.Status(a.Status), Limit: a.Limit})
+			return svc.Tasks(task.Filter{Tool: a.Tool, Profile: a.Profile, Status: task.Status(a.Status),
+				Query: a.Query, Source: a.Source, Limit: a.Limit})
 		},
 	})
 

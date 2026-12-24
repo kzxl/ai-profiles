@@ -50,7 +50,9 @@ func StartWindow(title, exe string, args ...string) error {
 	if runtime.GOOS != "windows" {
 		return errors.New("opening a new window is only supported on Windows")
 	}
-	return exec.Command("cmd", append([]string{"/c", "start", title, exe}, args...)...).Start()
+	cmd := exec.Command("cmd", append([]string{"/c", "start", title, exe}, args...)...)
+	HideWindow(cmd) // hides only the helper cmd.exe; start still opens the new console
+	return cmd.Start()
 }
 
 // AddToUserPath appends dir to the user PATH if it is not there yet.

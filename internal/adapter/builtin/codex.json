@@ -22,8 +22,15 @@
     "sandboxArgs": ["-s", "{sandbox}"],
     "modelArgs": ["-m", "{model}"],
     "promptArgs": ["-"],
+    "resume": {
+      "args": ["exec", "resume", "--json", "--skip-git-repo-check", "-o", "{output}"],
+      "sandboxArgs": ["-c", "sandbox_mode=\"{sandbox}\""],
+      "modelArgs": ["-m", "{model}"],
+      "promptArgs": ["{session}", "-"]
+    },
     "sandboxes": ["read-only", "workspace-write"],
     "defaultSandbox": "read-only",
+    "sessionEvent": { "typeField": "type", "type": "thread.started", "path": "thread_id" },
     "errorEvents": {
       "typeField": "type",
       "types": ["turn.failed", "error"],

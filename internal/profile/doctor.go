@@ -1,6 +1,8 @@
 package profile
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +18,58 @@ type Check struct {
 	Status string `json:"status"` // OK | WARN | FAIL | INFO
 	Check  string `json:"check"`
 	Detail string `json:"detail"`
+	Fix    *Fix   `json:"fix,omitempty"`
+}
+
+// Fix is an automatic repair a check can offer.
+type Fix struct {
+	Kind  string `json:"kind"` // registered fixer, e.g. relink | initconfig
+	Tool  string `json:"tool"`
+	Name  string `json:"name"`
+	Asset string `json:"asset,omitempty"`
+	Label string `json:"label"`
+}
+
+// Fixer repairs one profile.
+type Fixer func(a *adapter.Adapter, p Profile, f Fix) error
+
+var fixers = map[string]Fixer{
+	"relink": func(a *adapter.Adapter, p Profile, f Fix) error {
+		path := filepath.Join(p.Home, f.Asset)
+		if st := platform.LinkState(path); st == "broken" {
+			if err := os.Remove(path); err != nil {
+				return err
+			}
+		}
+		_, err := platform.Link(path, filepath.Join(a.DefaultHome, f.Asset))
+		return err
+	},
+	"initconfig": func(a *adapter.Adapter, p Profile, _ Fix) error { return initcfg.Apply(a, p.Home) },
+}
+
+// RegisterFixer adds a repair kind. Call from init().
+func RegisterFixer(kind string, f Fixer) {
+	checkMu.Lock()
+	defer checkMu.Unlock()
+	fixers[kind] = f
+}
+
+// Fix applies a repair offered by Doctor.
+func (m *Manager) Fix(f Fix) error {
+	a, p, err := m.Find(f.Tool, f.Name)
+	if err != nil {
+		return err
+	}
+	if p.IsDefault {
+		return errors.New("aip never modifies the tool's normal home")
+	}
+	checkMu.RLock()
+	fixer, ok := fixers[f.Kind]
+	checkMu.RUnlock()
+	if !ok {
+		return fmt.Errorf("unknown fix %q", f.Kind)
+	}
+	return fixer(a, p, f)
 }
 
 // ProfileChecker inspects one registered profile.
@@ -41,12 +95,17 @@ func init() {
 
 func id(p Profile) string { return p.Tool + "/" + p.Name }
 
+func chk(status, check, detail string) Check {
+	return Check{Status: status, Check: check, Detail: detail}
+}
+
 func checkConfig(a *adapter.Adapter, p Profile) []Check {
 	if missing := initcfg.Missing(a, p.Home); len(missing) > 0 {
-		return []Check{{"FAIL", id(p) + " config", "missing or wrong: " + strings.Join(missing, ", ")}}
+		return []Check{{Status: "FAIL", Check: id(p) + " config", Detail: "missing or wrong: " + strings.Join(missing, ", "),
+			Fix: &Fix{Kind: "initconfig", Tool: p.Tool, Name: p.Name, Label: "Rewrite required settings"}}}
 	}
 	if len(a.InitConfig) > 0 {
-		return []Check{{"OK", id(p) + " config", "required settings present"}}
+		return []Check{{Status: "OK", Check: id(p) + " config", Detail: "required settings present"}}
 	}
 	return nil
 }
@@ -55,17 +114,18 @@ func checkSharedAssets(a *adapter.Adapter, p Profile) []Check {
 	var out []Check
 	for _, asset := range a.SharedAssets {
 		name := id(p) + " shared " + asset
+		relink := &Fix{Kind: "relink", Tool: p.Tool, Name: p.Name, Asset: asset, Label: "Link " + asset}
 		switch st := platform.LinkState(filepath.Join(p.Home, asset)); st {
 		case "broken":
-			out = append(out, Check{"WARN", name, "broken link"})
+			out = append(out, Check{Status: "WARN", Check: name, Detail: "broken link", Fix: relink})
 		case "absent":
 			if _, err := os.Stat(filepath.Join(a.DefaultHome, asset)); err == nil {
-				out = append(out, Check{"WARN", name, "not linked"})
+				out = append(out, Check{Status: "WARN", Check: name, Detail: "not linked", Fix: relink})
 			}
 		case "plain":
-			out = append(out, Check{"INFO", name, "local copy or hardlink"})
+			out = append(out, Check{Status: "INFO", Check: name, Detail: "local copy or hardlink"})
 		default:
-			out = append(out, Check{"OK", name, st})
+			out = append(out, Check{Status: "OK", Check: name, Detail: st})
 		}
 	}
 	return out
@@ -77,7 +137,7 @@ func checkNeverShare(a *adapter.Adapter, p Profile) []Check {
 		matches, _ := filepath.Glob(filepath.Join(p.Home, pattern))
 		for _, m := range matches {
 			if st := platform.LinkState(m); st == "symlink" || st == "junction" || st == "broken" {
-				out = append(out, Check{"FAIL", id(p) + " never-share", filepath.Base(m) + " is a " + st + " to shared data"})
+				out = append(out, Check{Status: "FAIL", Check: id(p) + " never-share", Detail: filepath.Base(m) + " is a " + st + " to shared data"})
 			}
 		}
 	}
@@ -104,25 +164,25 @@ func (m *Manager) Doctor() ([]Check, error) {
 			}
 		}
 		if exe, err := exec.LookPath(a.Executable); err == nil {
-			out = append(out, Check{"OK", a.Name + " executable", exe})
+			out = append(out, chk("OK", a.Name+" executable", exe))
 		} else if len(profiles) > 0 {
-			out = append(out, Check{"FAIL", a.Name + " executable", a.Executable + " not on PATH"})
+			out = append(out, chk("FAIL", a.Name+" executable", a.Executable+" not on PATH"))
 		} else {
-			out = append(out, Check{"INFO", a.Name + " executable", "not installed (no profiles)"})
+			out = append(out, chk("INFO", a.Name+" executable", "not installed (no profiles)"))
 		}
 		homes[strings.ToLower(filepath.Clean(a.DefaultHome))] = a.Name + "/default"
 
 		for _, p := range profiles {
 			if _, err := os.Stat(p.Home); err != nil {
-				out = append(out, Check{"FAIL", id(p) + " home", "missing: " + p.Home})
+				out = append(out, chk("FAIL", id(p)+" home", "missing: "+p.Home))
 				continue
 			}
 			key := strings.ToLower(filepath.Clean(p.Home))
 			if other, dup := homes[key]; dup {
-				out = append(out, Check{"FAIL", id(p) + " isolation", "same home as " + other})
+				out = append(out, chk("FAIL", id(p)+" isolation", "same home as "+other))
 			} else {
 				homes[key] = id(p)
-				out = append(out, Check{"OK", id(p) + " isolation", p.Home})
+				out = append(out, chk("OK", id(p)+" isolation", p.Home))
 			}
 			for _, c := range list {
 				out = append(out, c(a, p)...)
@@ -131,7 +191,7 @@ func (m *Manager) Doctor() ([]Check, error) {
 	}
 	for _, p := range stored {
 		if !m.Adapters.Has(p.Tool) {
-			out = append(out, Check{"WARN", id(p), "no adapter for this tool"})
+			out = append(out, chk("WARN", id(p), "no adapter for this tool"))
 		}
 	}
 	return out, nil

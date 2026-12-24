@@ -1,0 +1,220 @@
+import { $, api, copy, duration, enc, esc, fmtTime, guarded, isActive, modal, on, profileKey, sourceLabel, statusBadge, store, stream, toast, loadProfiles } from '../core.js';
+import { t } from '../i18n.js';
+import { markdown } from '../markdown.js';
+import { Timeline } from '../timeline.js';
+
+const PAGE = 50;
+const STATUSES = ['queued', 'running', 'succeeded', 'failed', 'canceled', 'lost'];
+const SOURCES = ['cli', 'mcp', 'http'];
+
+export default {
+  id: 'tasks', icon: '☰', key: 't',
+  mount(root, route) {
+    const f = { status: '', profile: '', source: '', q: '', offset: 0 };
+    let selected = null, detail = null, stopStream = null, tab = 'result', searchTimer = 0;
+
+    root.innerHTML = `<div class="split">
+      <section class="list-pane">
+        <div class="filters">
+          <input id="taskSearch" type="search" placeholder="${esc(t('tk.search'))}" aria-label="${esc(t('tk.search'))}">
+          <select id="fStatus" aria-label="${esc(t('tk.status'))}"><option value="">${esc(t('tk.status'))}: ${esc(t('common.all'))}</option>${STATUSES.map((s) => `<option value="${s}">${esc(t('status.' + s))}</option>`).join('')}</select>
+          <select id="fProfile" aria-label="${esc(t('tk.profile'))}"></select>
+          <select id="fSource" aria-label="${esc(t('tk.source'))}"><option value="">${esc(t('tk.source'))}: ${esc(t('common.all'))}</option>${SOURCES.map((s) => `<option>${s}</option>`).join('')}</select>
+          <button class="small ghost" id="pruneBtn">${esc(t('tk.prune'))}</button>
+        </div>
+        <div class="table-wrap"><table class="list tasks-table">
+          <thead><tr><th>${esc(t('tk.time'))}</th><th>${esc(t('tk.profile'))}</th><th>${esc(t('tk.status'))}</th><th class="hide-sm">${esc(t('tk.source'))}</th><th class="hide-sm">${esc(t('tk.duration'))}</th><th>${esc(t('tk.prompt'))}</th></tr></thead>
+          <tbody id="taskRows"></tbody></table></div>
+        <div class="pager row between"><button class="small ghost" id="prevPage">← ${esc(t('common.prev'))}</button><span id="pageInfo" class="muted small"></span><button class="small ghost" id="nextPage">${esc(t('common.next'))} →</button></div>
+      </section>
+      <section class="detail-pane" id="detail" aria-live="polite"><p class="muted empty-detail">${esc(t('tk.pickOne'))}</p></section>
+    </div>`;
+    const el = (id) => root.querySelector('#' + id);
+
+    const fillProfiles = async () => {
+      if (!store.profiles.length) await loadProfiles();
+      el('fProfile').innerHTML = `<option value="">${esc(t('tk.profile'))}: ${esc(t('common.all'))}</option>` +
+        store.profiles.map((p) => `<option value="${esc(profileKey(p))}">${esc(profileKey(p))}</option>`).join('');
+      el('fProfile').value = f.profile;
+    };
+
+    let rows = [];
+    const loadList = () => guarded(async () => {
+      const qs = new URLSearchParams({ limit: PAGE + 1, offset: f.offset });
+      if (f.status) qs.set('status', f.status);
+      if (f.source) qs.set('source', f.source);
+      if (f.q) qs.set('q', f.q);
+      if (f.profile) { const [tool, name] = f.profile.split('/'); qs.set('tool', tool); qs.set('profile', name); }
+      const list = await api('GET', '/api/tasks?' + qs);
+      const more = list.length > PAGE;
+      rows = list.slice(0, PAGE);
+      el('taskRows').innerHTML = rows.map((x) => `<tr class="clickable ${x.id === selected ? 'selected' : ''}" data-id="${esc(x.id)}" tabindex="0">
+        <td class="nowrap small">${esc(fmtTime(x.created))}</td>
+        <td class="nowrap">${esc(profileKey(x))}</td>
+        <td>${statusBadge(x.status)}</td>
+        <td class="nowrap small muted hide-sm">${esc(sourceLabel(x.source))}</td>
+        <td class="nowrap small hide-sm">${esc(duration(x))}</td>
+        <td class="ellipsis">${x.resumeOf ? '↪ ' : ''}${esc(x.promptPreview)}</td></tr>`).join('') ||
+        `<tr><td colspan="6" class="muted">${esc(t('tk.empty'))}</td></tr>`;
+      el('pageInfo').textContent = rows.length ? t('tk.page', { from: f.offset + 1, to: f.offset + rows.length }) : '';
+      el('prevPage').disabled = f.offset === 0;
+      el('nextPage').disabled = !more;
+    });
+
+    // ---- detail
+    const renderDetail = () => {
+      if (!detail) return;
+      const tk = detail.task;
+      const meta = [
+        [t('tk.meta.cwd'), `<code>${esc(tk.cwd)}</code>`],
+        [t('tk.meta.sandbox'), esc(tk.sandbox)],
+        tk.model && [t('tk.meta.model'), esc(tk.model)],
+        [t('tk.meta.source'), esc(sourceLabel(tk.source))],
+        [t('tk.meta.duration'), esc(duration(tk))],
+        tk.exitCode != null && [t('tk.meta.exit'), esc(tk.exitCode)],
+        tk.resumeOf && [t('tk.meta.resumeOf'), `<a href="#/tasks/${esc(tk.resumeOf)}">${esc(tk.resumeOf)}</a>`],
+        tk.sessionId && [t('tk.meta.session'), `<code class="small">${esc(tk.sessionId)}</code>`],
+      ].filter(Boolean);
+      const tabs = ['result', 'timeline', 'prompt', 'raw'];
+      const tabLabel = { result: t('tk.result'), timeline: t('tk.timeline'), prompt: t('tk.promptTab'), raw: t('tk.raw') };
+      el('detail').innerHTML = `
+        <div class="detail-head">
+          <div><div class="row">${statusBadge(tk.status)} <b>${esc(profileKey(tk))}</b> <span class="muted small">${esc(fmtTime(tk.created))}</span></div>
+            <div class="muted small mono">${esc(tk.id)}</div></div>
+          <div class="actions">
+            ${isActive(tk.status) ? `<button class="small danger" data-act="cancel">${esc(t('tk.cancel'))}</button>` : ''}
+            ${tk.sessionId && !isActive(tk.status) ? `<a class="btn small" href="#/run?resume=${enc(tk.id)}">${esc(t('tk.continue'))}</a>` : ''}
+            ${!isActive(tk.status) ? `<button class="small ghost" data-act="rerun">${esc(t('tk.rerun'))}</button>` : ''}
+            <a class="btn small ghost" href="#/run?from=${enc(tk.id)}">${esc(t('tk.edit'))}</a>
+            <button class="small ghost" data-act="copyId">${esc(t('tk.copyId'))}</button>
+          </div>
+        </div>
+        ${tk.error ? `<div class="callout fail">${esc(tk.error)}</div>` : ''}
+        <dl class="meta">${meta.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
+        <div class="tabs" role="tablist">${tabs.map((x) => `<button role="tab" aria-selected="${x === tab}" class="tab ${x === tab ? 'active' : ''}" data-tab="${x}">${esc(tabLabel[x])}</button>`).join('')}</div>
+        <div class="tab-body" id="tabBody" role="tabpanel"></div>`;
+      renderTab();
+    };
+
+    let rafPending = false;
+    const renderTab = () => {
+      if (!detail) return;
+      const body = el('tabBody');
+      if (!body) return;
+      const tk = detail.task;
+      if (tab === 'result') {
+        body.innerHTML = tk.lastMessage
+          ? `<div class="row end"><button class="small ghost" data-act="copyResult">${esc(t('common.copy'))}</button></div><div class="md result">${markdown(tk.lastMessage)}</div>`
+          : `<p class="muted">${esc(isActive(tk.status) ? t('tk.runningResult') : t('tk.noResult'))}</p>${isActive(tk.status) ? detail.timeline.render() : ''}`;
+      } else if (tab === 'timeline') {
+        body.innerHTML = detail.timeline.render();
+      } else if (tab === 'prompt') {
+        body.innerHTML = `<div class="row end"><button class="small ghost" data-act="copyPrompt">${esc(t('common.copy'))}</button></div><pre>${esc(detail.prompt ?? '')}</pre>`;
+      } else {
+        body.innerHTML = `<h4>${esc(t('tk.events'))} (${detail.raw.length})</h4><pre class="raw">${esc(detail.raw.slice(-300).join('\n')) || esc(t('tk.noEvents'))}</pre>
+          ${detail.stderr ? `<h4>${esc(t('tk.stderr'))}</h4><pre class="raw">${esc(detail.stderr)}</pre>` : ''}`;
+      }
+    };
+    const scheduleTab = () => {
+      if (rafPending) return;
+      rafPending = true;
+      requestAnimationFrame(() => { rafPending = false; renderTab(); });
+    };
+
+    const select = (id) => {
+      stopStream?.();
+      selected = id;
+      root.querySelectorAll('#taskRows tr').forEach((r) => r.classList.toggle('selected', r.dataset.id === id));
+      root.querySelector('.split').classList.toggle('has-detail', !!id);
+      if (!id) { detail = null; el('detail').innerHTML = `<p class="muted empty-detail">${esc(t('tk.pickOne'))}</p>`; return; }
+      el('detail').innerHTML = `<p class="muted">${esc(t('common.loading'))}</p>`;
+      detail = null;
+      const timeline = new Timeline();
+      const raw = [];
+      guarded(async () => {
+        const d = await api('GET', `/api/tasks/${enc(id)}?events=1`);
+        if (selected !== id) return;
+        detail = { task: d.task, prompt: d.prompt, stderr: d.stderr, timeline, raw };
+        renderDetail();
+        stopStream = stream(`/api/tasks/${enc(id)}/stream?offset=0`, {
+          task: (tk) => {
+            if (!detail || selected !== id) return;
+            const changed = tk.status !== detail.task.status || tk.lastMessage !== detail.task.lastMessage;
+            detail.task = tk;
+            if (changed) renderDetail();
+          },
+          events: (m) => {
+            if (!detail || selected !== id) return;
+            timeline.add(m.lines);
+            raw.push(...m.lines);
+            if (raw.length > 2000) raw.splice(0, raw.length - 2000);
+            if (tab !== 'prompt') scheduleTab();
+          },
+          end: async () => {
+            const d2 = await api('GET', `/api/tasks/${enc(id)}?events=1`).catch(() => null);
+            if (d2 && detail && selected === id) { detail.stderr = d2.stderr; detail.task = d2.task; renderDetail(); }
+          },
+        });
+      });
+    };
+
+    // ---- events
+    el('taskSearch').addEventListener('input', (e) => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { f.q = e.target.value.trim(); f.offset = 0; loadList(); }, 250);
+    });
+    for (const [id, key] of [['fStatus', 'status'], ['fProfile', 'profile'], ['fSource', 'source']]) {
+      el(id).addEventListener('change', (e) => { f[key] = e.target.value; f.offset = 0; loadList(); });
+    }
+    el('prevPage').addEventListener('click', () => { f.offset = Math.max(0, f.offset - PAGE); loadList(); });
+    el('nextPage').addEventListener('click', () => { f.offset += PAGE; loadList(); });
+    const openRow = (row) => { if (row) location.hash = '#/tasks/' + row.dataset.id; };
+    el('taskRows').addEventListener('click', (e) => openRow(e.target.closest('tr[data-id]')));
+    el('taskRows').addEventListener('keydown', (e) => {
+      const row = e.target.closest('tr[data-id]');
+      if (!row) return;
+      if (e.key === 'Enter') openRow(row);
+      if (e.key === 'ArrowDown') { e.preventDefault(); row.nextElementSibling?.focus(); }
+      if (e.key === 'ArrowUp') { e.preventDefault(); row.previousElementSibling?.focus(); }
+    });
+    el('detail').addEventListener('click', (e) => {
+      const tb = e.target.closest('[data-tab]');
+      if (tb) { tab = tb.dataset.tab; renderDetail(); return; }
+      const b = e.target.closest('[data-act]');
+      if (!b || !detail) return;
+      const tk = detail.task;
+      switch (b.dataset.act) {
+        case 'cancel': guarded(async () => { await api('POST', `/api/tasks/${enc(tk.id)}/cancel`); toast(t('tk.cancelRequested')); }); break;
+        case 'rerun': guarded(async () => {
+          const n = await api('POST', `/api/tasks/${enc(tk.id)}/rerun`);
+          toast(t('tk.rerunStarted', { id: n.id }));
+          location.hash = '#/tasks/' + n.id;
+        }); break;
+        case 'copyId': copy(tk.id); break;
+        case 'copyResult': copy(tk.lastMessage); break;
+        case 'copyPrompt': copy(detail.prompt || ''); break;
+      }
+    });
+    el('pruneBtn').addEventListener('click', () => pruneModal(loadList));
+
+    fillProfiles();
+    loadList();
+    select(route.params[0] || null);
+    const off = on('change', (k) => { if (k.tasks) loadList(); if (k.profiles) fillProfiles(); });
+    this.update = (r) => { if ((r.params[0] || null) !== selected) select(r.params[0] || null); };
+    return () => { off(); stopStream?.(); this.update = null; };
+  },
+};
+
+export function pruneModal(after) {
+  modal({
+    title: t('tk.prune.title'),
+    body: `<form class="form" id="pruneForm"><label>${esc(t('tk.prune.days'))}<input name="days" type="number" min="0" value="30"></label></form>`,
+    actions: [{ label: t('common.cancel'), kind: 'ghost' }, { label: t('common.delete'), kind: 'danger solid', onClick: async (el) => {
+      const days = Number(new FormData($('#pruneForm', el)).get('days')) || 0;
+      const r = await api('POST', '/api/tasks/prune', { days });
+      toast(t('tk.prune.done', { n: r.deleted }));
+      after?.();
+    } }],
+  });
+}

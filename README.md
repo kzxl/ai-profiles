@@ -47,10 +47,22 @@ aip remove codex work [--purge] [--force]
 ## Web UI
 
 ```powershell
-aip serve                          # opens http://127.0.0.1:7878/#token=...
+aip serve                          # opens http://127.0.0.1:7878/#token=... (or the running instance)
+aip serve --background             # no console window; aip serve --status / --stop
+aip autostart on                   # start the background server at Windows login (HKCU Run key)
 ```
 
-Tabs: Profiles (add, log in, open terminal, parallel limit, remove), Run task, Tasks (live status, final message, events, cancel), Doctor, Connect agents (copy-paste config).
+Live updates (server-sent events), Vietnamese/English, light/dark theme, responsive layout, keyboard shortcuts (`g o/p/r/t/d/c/s`, `/`, `?`, Ctrl+Enter).
+
+- **Overview**: running/queued, 24h success and failures, load per profile, last error, connected orchestrators, tasks per source.
+- **Profiles**: one card per account with login state, health from Doctor, parallel limit and last error. Login runs in the background and shows the sign-in URL or device code in the page. Remove asks whether to keep the folder; deleting requires typing the name.
+- **Run task**: recent folders, prompt templates (stored in the browser), Ctrl+Enter. "Continue" resumes a task's Codex session on the same profile.
+- **Tasks**: filters (status, profile, source), search, pagination, durations; detail with the final message as Markdown, a timeline of agent messages, commands with exit codes, file changes and token usage, the prompt and raw events. Run again, continue, edit & run, cancel, clean up old tasks.
+- **Doctor**: checks with one-click fixes (relink shared assets, rewrite required settings).
+- **Connect agents**: one-click MCP setup for Cursor (`~/.cursor/mcp.json`), Codex (`~/.codex/config.toml`) and Claude Code (`claude mcp add`); each file is backed up first and only changed when you click. MCP self-test, connected clients, manual snippets.
+- **Settings**: default sandbox and timeout, listen address, autostart, regenerate token, stop server.
+
+Windows has no tray icon; use `--background` + autostart, and stop from Settings or `aip serve --stop`.
 
 ## Agents and orchestrators
 
@@ -62,7 +74,9 @@ Headless tasks run `codex exec --json` in the chosen profile. Every task is reco
 { "mcpServers": { "aip": { "command": "C:\\path\\to\\aip.exe", "args": ["mcp"] } } }
 ```
 
-`run_task` waits up to `waitSec` (default 600) and returns the task with `lastMessage`; longer tasks keep running and can be polled with `get_task`.
+`run_task` waits up to `waitSec` (default 600) and returns the task with `lastMessage`; longer tasks keep running and can be polled with `get_task`. Pass `resumeTask` to continue an earlier task's session (same profile). Tasks are tagged with the client name (`mcp:cursor`, `mcp:claude-code`, ...).
+
+Register with one command: `aip connect` (status), `aip connect install cursor|codex|claude`, `aip connect test`.
 
 **HTTP** (while `aip serve` runs; token in `%USERPROFILE%\.ai-profiles\token`):
 
@@ -71,14 +85,16 @@ curl -X POST http://127.0.0.1:7878/api/tasks -H "Authorization: Bearer $TOKEN" \
   -d '{"tool":"codex","profile":"work","cwd":"E:/repo","prompt":"Summarize this repo","wait":true}'
 ```
 
-Endpoints: `GET /api/profiles`, `GET|POST /api/tasks`, `GET /api/tasks/{id}?events=50`, `POST /api/tasks/{id}/cancel`, plus profile management used by the UI.
+Endpoints: `GET /api/profiles`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/stats`, plus the management routes used by the UI.
 
 **CLI**:
 
 ```powershell
 aip exec codex work --cwd E:\repo "Summarize this repo"     # prints the task as JSON, exit 1 on failure
 Get-Content prompt.md | aip exec codex work --cwd . -       # prompt from stdin
-aip tasks; aip task <id> --events 50; aip cancel <id>
+aip resume <id> "Now add tests"                               # continue the same session
+aip rerun <id>; aip tasks; aip task <id> --events 50; aip cancel <id>
+aip prune --days 30                                            # delete old finished tasks
 ```
 
 ## Data layout
@@ -92,5 +108,8 @@ aip tasks; aip task <id> --events 50; aip cancel <id>
 - `locks\`: cross-process locks (profile store, parallel slots)
 - `bin\`: generated shims
 - `token`: HTTP API token
+- `settings.json`: defaults from the Settings page
+- `serve.json`, `serve.log`: the running server (pid, address) and its output
+- `clients\`: connected MCP clients (removed when they exit)
 
 Shared between profiles (linked from the default home): adapter `sharedAssets`, for Codex `AGENTS.md` and `skills`. Never shared: credentials, sessions, history, SQLite state, `config.toml`. New Codex profiles get `cli_auth_credentials_store = "file"` because the OS keyring entry is not scoped by `CODEX_HOME`.

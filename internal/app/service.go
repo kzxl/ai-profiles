@@ -5,25 +5,32 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"hash/fnv"
 	"os/exec"
+	"strconv"
 	"sync"
 
 	"aip/internal/adapter"
 	"aip/internal/platform"
 	"aip/internal/profile"
+	"aip/internal/settings"
 	"aip/internal/task"
 )
 
-const Version = "0.2.0"
+const Version = "0.3.0"
 
 type Service struct {
-	ctx  context.Context
-	jobs sync.WaitGroup
+	ctx    context.Context
+	jobs   sync.WaitGroup
+	logins logins
 }
 
 // New creates a service; background tasks are bound to ctx.
-func New(ctx context.Context) *Service { return &Service{ctx: ctx} }
+func New(ctx context.Context) *Service {
+	return &Service{ctx: ctx, logins: logins{byID: map[string]*LoginSession{}}}
+}
 
 // Wait blocks until background tasks started by this process finish.
 func (s *Service) Wait() { s.jobs.Wait() }
@@ -61,6 +68,18 @@ func (s *Service) Profiles(tool string) ([]profile.View, error) {
 		return nil, err
 	}
 	return m.List(tool)
+}
+
+// ProfilesSignature changes when profiles or their login state change.
+func (s *Service) ProfilesSignature() string {
+	views, err := s.Profiles("")
+	if err != nil {
+		return err.Error()
+	}
+	data, _ := json.Marshal(views)
+	h := fnv.New64a()
+	h.Write(data)
+	return strconv.FormatUint(h.Sum64(), 36)
 }
 
 func (s *Service) AddProfile(tool, name string, opt profile.AddOptions) (profile.Profile, error) {
@@ -156,6 +175,14 @@ func (s *Service) TerminalFragment(path, tool string) (string, error) {
 	return profile.WriteTerminalFragment(path, views)
 }
 
+func (s *Service) FixDoctor(f profile.Fix) error {
+	m, err := s.manager()
+	if err != nil {
+		return err
+	}
+	return m.Fix(f)
+}
+
 // StartTask validates and records a task. With wait it runs to completion;
 // otherwise it runs in the background of this process and returns immediately.
 func (s *Service) StartTask(req task.Request, wait bool) (task.Task, error) {
@@ -163,7 +190,11 @@ func (s *Service) StartTask(req task.Request, wait bool) (task.Task, error) {
 	if err != nil {
 		return task.Task{}, err
 	}
-	r := &task.Runner{Profiles: m}
+	st, err := settings.Load()
+	if err != nil {
+		return task.Task{}, err
+	}
+	r := &task.Runner{Profiles: m, Defaults: task.Defaults{TimeoutSec: st.DefaultTimeoutSec, Sandbox: st.DefaultSandbox}}
 	job, err := r.Prepare(req)
 	if err != nil {
 		return task.Task{}, err

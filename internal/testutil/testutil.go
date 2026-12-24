@@ -34,16 +34,24 @@ func Setup(t *testing.T) Fake {
 	must(t, os.WriteFile(filepath.Join(f.DefaultHome, "config.toml"), []byte("model = \"m1\"\nother = 1\n\n[table]\nmodel = \"nested\"\n"), 0o644))
 
 	// %1 = mode; exec mode: %2 = output file, %3 = sandbox. Prompt arrives on stdin.
+	// resume mode: %2 = output file, %3 = session id. login prints a device URL and code.
 	script := "@echo off\r\n" +
 		"if \"%1\"==\"exec\" goto exec\r\n" +
+		"if \"%1\"==\"resume\" goto resume\r\n" +
+		"if \"%1\"==\"login\" (echo Open https://auth.example.test/device and enter ABCD-12345 & exit /b 0)\r\n" +
 		"echo HOME=%FAKE_HOME% EXTRA=%FAKE_EXTRA% ARGS=%*\r\n" +
 		"exit /b 0\r\n" +
 		":exec\r\n" +
 		"set /p PROMPT=\r\n" +
 		"if \"%PROMPT%\"==\"fail\" (echo boom 1>&2 & exit /b 3)\r\n" +
 		"if \"%PROMPT%\"==\"slow\" ping -n 30 127.0.0.1 >nul\r\n" +
+		"echo {\"type\":\"thread.started\",\"thread_id\":\"sess-1\"}\r\n" +
 		"echo {\"type\":\"started\",\"sandbox\":\"%3\"}\r\n" +
 		"echo done:%PROMPT%:%FAKE_HOME%> \"%2\"\r\n" +
+		"exit /b 0\r\n" +
+		":resume\r\n" +
+		"set /p PROMPT=\r\n" +
+		"echo resumed:%3:%PROMPT%> \"%2\"\r\n" +
 		"exit /b 0\r\n"
 	must(t, os.WriteFile(filepath.Join(bin, "fakecli.cmd"), []byte(script), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
@@ -58,7 +66,9 @@ func Setup(t *testing.T) Fake {
 		"accountInfo":  map[string]string{"kind": "json-path", "file": "account.json", "emailPath": "user.email", "planPath": "user.plan"},
 		"exec": map[string]any{
 			"args": []string{"exec", "{output}"}, "sandboxArgs": []string{"{sandbox}"},
-			"sandboxes": []string{"read-only", "workspace-write"},
+			"resume":       map[string]any{"args": []string{"resume", "{output}", "{session}"}},
+			"sessionEvent": map[string]string{"typeField": "type", "type": "thread.started", "path": "thread_id"},
+			"sandboxes":    []string{"read-only", "workspace-write"},
 		},
 	}
 	data, _ := json.MarshalIndent(adapter, "", "  ")

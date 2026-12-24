@@ -32,17 +32,32 @@ type AccountSpec struct {
 	PlanPath  string `json:"planPath"`
 }
 
-// ExecSpec describes how to run one non-interactive task. Placeholders:
-// {cwd}, {output}, {sandbox}, {model}. The prompt is written to stdin.
+// ExecArgs builds one command line. Placeholders: {cwd}, {output}, {sandbox},
+// {model}, {session}. The prompt is written to stdin.
+type ExecArgs struct {
+	Args        []string `json:"args"`
+	SandboxArgs []string `json:"sandboxArgs"`
+	ModelArgs   []string `json:"modelArgs"`
+	PromptArgs  []string `json:"promptArgs"`
+}
+
+// ExecSpec describes how to run non-interactive tasks.
 type ExecSpec struct {
-	Args           []string `json:"args"`
-	SandboxArgs    []string `json:"sandboxArgs"`
-	ModelArgs      []string `json:"modelArgs"`
-	PromptArgs     []string `json:"promptArgs"`
-	Sandboxes      []string `json:"sandboxes"`
-	DefaultSandbox string   `json:"defaultSandbox"`
-	// ErrorEvents finds the failure reason in the JSON event stream (stdout).
+	ExecArgs
+	// Resume continues an earlier task's session; needs SessionEvent.
+	Resume         *ExecArgs `json:"resume,omitempty"`
+	Sandboxes      []string  `json:"sandboxes"`
+	DefaultSandbox string    `json:"defaultSandbox"`
+	// SessionEvent finds the session id in the JSON event stream (stdout).
+	SessionEvent *EventField `json:"sessionEvent,omitempty"`
+	// ErrorEvents finds the failure reason in the JSON event stream.
 	ErrorEvents *ErrorEvents `json:"errorEvents,omitempty"`
+}
+
+type EventField struct {
+	TypeField string `json:"typeField"`
+	Type      string `json:"type"`
+	Path      string `json:"path"`
 }
 
 type ErrorEvents struct {

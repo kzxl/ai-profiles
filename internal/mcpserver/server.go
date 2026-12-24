@@ -14,7 +14,9 @@ import (
 	"log"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
+	"unicode"
 
 	"aip/internal/app"
 )
@@ -53,15 +55,37 @@ type response struct {
 }
 
 type Server struct {
-	svc *app.Service
-	out io.Writer
-	mu  sync.Mutex
-	log *log.Logger
+	svc        *app.Service
+	out        io.Writer
+	mu         sync.Mutex
+	log        *log.Logger
+	client     string
+	unregister func()
+}
+
+type clientKey struct{}
+
+// ClientName returns the connected orchestrator's name inside a tool handler.
+func ClientName(ctx context.Context) string {
+	if s, ok := ctx.Value(clientKey{}).(*Server); ok {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.client
+	}
+	return ""
 }
 
 // Serve handles requests until in is closed or ctx ends.
 func Serve(ctx context.Context, svc *app.Service, in io.Reader, out io.Writer, logw io.Writer) error {
 	s := &Server{svc: svc, out: out, log: log.New(logw, "aip-mcp: ", log.LstdFlags)}
+	ctx = context.WithValue(ctx, clientKey{}, s)
+	defer func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.unregister != nil {
+			s.unregister()
+		}
+	}()
 	r := bufio.NewReaderSize(in, 1<<20)
 	var wg sync.WaitGroup
 	defer wg.Wait()
@@ -116,12 +140,22 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 	case "initialize":
 		var p struct {
 			ProtocolVersion string `json:"protocolVersion"`
+			ClientInfo      struct {
+				Name    string `json:"name"`
+				Version string `json:"version"`
+			} `json:"clientInfo"`
 		}
 		_ = json.Unmarshal(req.Params, &p)
 		version := supportedVersions[0]
 		if slices.Contains(supportedVersions, p.ProtocolVersion) {
 			version = p.ProtocolVersion
 		}
+		s.mu.Lock()
+		s.client = sanitizeClient(p.ClientInfo.Name)
+		if s.unregister == nil && p.ClientInfo.Name != app.SelfTestClient {
+			s.unregister = s.svc.RegisterClient(app.Client{Name: s.client, Version: p.ClientInfo.Version, Protocol: version})
+		}
+		s.mu.Unlock()
 		return map[string]any{
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
@@ -169,6 +203,22 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 	default:
 		return nil, &rpcError{-32601, "method not found: " + req.Method}
 	}
+}
+
+func sanitizeClient(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		if b.Len() >= 40 {
+			break
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || strings.ContainsRune("-_. ", r) {
+			b.WriteRune(r)
+		}
+	}
+	if s := strings.TrimSpace(b.String()); s != "" {
+		return s
+	}
+	return "unknown"
 }
 
 func toolResult(v any, isError bool) map[string]any {

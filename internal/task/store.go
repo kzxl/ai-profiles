@@ -5,15 +5,19 @@ package task
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,6 +46,8 @@ type Request struct {
 	Model      string `json:"model,omitempty"`
 	TimeoutSec int    `json:"timeoutSec,omitempty"`
 	Source     string `json:"source,omitempty"` // cli | mcp | http
+	// ResumeTask continues the session of an earlier task (same profile).
+	ResumeTask string `json:"resumeTask,omitempty"`
 }
 
 type Task struct {
@@ -60,6 +66,9 @@ type Task struct {
 	Started       *time.Time `json:"started,omitempty"`
 	Finished      *time.Time `json:"finished,omitempty"`
 	RunnerPID     int        `json:"runnerPid"`
+	TimeoutSec    int        `json:"timeoutSec,omitempty"`
+	SessionID     string     `json:"sessionId,omitempty"`
+	ResumeOf      string     `json:"resumeOf,omitempty"`
 	LastMessage   string     `json:"lastMessage,omitempty"`
 }
 
@@ -93,7 +102,7 @@ func preview(s string) string {
 func create(req Request) (Task, error) {
 	t := Task{ID: newID(), Tool: req.Tool, Profile: req.Profile, Cwd: req.Cwd, Sandbox: req.Sandbox,
 		Model: req.Model, Source: req.Source, Status: Queued, PromptPreview: preview(req.Prompt),
-		Created: time.Now(), RunnerPID: os.Getpid()}
+		Created: time.Now(), RunnerPID: os.Getpid(), TimeoutSec: req.TimeoutSec, ResumeOf: req.ResumeTask}
 	if err := os.MkdirAll(Dir(t.ID), 0o700); err != nil {
 		return t, err
 	}
@@ -143,35 +152,93 @@ type Filter struct {
 	Tool    string
 	Profile string
 	Status  Status
+	Source  string
+	Query   string // case-insensitive match on the prompt preview
+	Since   time.Time
+	Offset  int
 	Limit   int
 }
 
-// List returns tasks newest first.
-func List(f Filter) ([]Task, error) {
+func (f Filter) match(t Task) bool {
+	return (f.Tool == "" || t.Tool == f.Tool) &&
+		(f.Profile == "" || t.Profile == f.Profile) &&
+		(f.Status == "" || t.Status == f.Status) &&
+		(f.Source == "" || t.Source == f.Source || strings.HasPrefix(t.Source, f.Source+":")) &&
+		(f.Since.IsZero() || !t.Created.Before(f.Since)) &&
+		(f.Query == "" || strings.Contains(strings.ToLower(t.PromptPreview+" "+t.ID), strings.ToLower(f.Query)))
+}
+
+func ids() ([]string, error) {
 	entries, err := os.ReadDir(platform.TasksRoot())
 	if errors.Is(err, os.ErrNotExist) {
-		return []Task{}, nil
+		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
+	var out []string
 	for _, e := range entries {
 		if e.IsDir() && idRe.MatchString(e.Name()) {
-			ids = append(ids, e.Name())
+			out = append(out, e.Name())
 		}
 	}
-	sort.Sort(sort.Reverse(sort.StringSlice(ids)))
+	sort.Sort(sort.Reverse(sort.StringSlice(out)))
+	return out, nil
+}
+
+// Prompt returns the full prompt of a task.
+func Prompt(id string) (string, error) {
+	if !idRe.MatchString(id) {
+		return "", fmt.Errorf("invalid task id %q", id)
+	}
+	data, err := os.ReadFile(filepath.Join(Dir(id), filePrompt))
+	return string(data), err
+}
+
+// Prune deletes finished tasks created before cutoff and returns how many.
+func Prune(cutoff time.Time) (int, error) {
+	all, err := ids()
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, id := range all {
+		t, err := Get(id)
+		if err != nil || !t.Status.Done() || !t.Created.Before(cutoff) {
+			continue
+		}
+		if err := os.RemoveAll(Dir(id)); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+// List returns tasks newest first.
+func List(f Filter) ([]Task, error) {
+	all, err := ids()
+	if err != nil {
+		return nil, err
+	}
 	if f.Limit <= 0 {
 		f.Limit = 50
 	}
 	out := []Task{}
-	for _, id := range ids {
+	skipped := 0
+	for _, id := range all {
 		t, err := Get(id)
 		if err != nil {
 			continue
 		}
-		if (f.Tool != "" && t.Tool != f.Tool) || (f.Profile != "" && t.Profile != f.Profile) || (f.Status != "" && t.Status != f.Status) {
+		if !f.Since.IsZero() && t.Created.Before(f.Since) {
+			break // ids are newest first
+		}
+		if !f.match(t) {
+			continue
+		}
+		if skipped < f.Offset {
+			skipped++
 			continue
 		}
 		out = append(out, t)
@@ -205,6 +272,56 @@ func Events(id string, n int) ([]string, error) {
 		}
 	}
 	return lines, sc.Err()
+}
+
+// ReadEvents returns complete event lines after byte offset and the offset to continue from.
+func ReadEvents(id string, offset int64) ([]string, int64, error) {
+	if !idRe.MatchString(id) {
+		return nil, offset, fmt.Errorf("invalid task id %q", id)
+	}
+	f, err := os.Open(filepath.Join(Dir(id), fileEvents))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, offset, nil
+	}
+	if err != nil {
+		return nil, offset, err
+	}
+	defer f.Close()
+	if _, err := f.Seek(offset, io.SeekStart); err != nil {
+		return nil, offset, err
+	}
+	data, err := io.ReadAll(io.LimitReader(f, 8<<20))
+	if err != nil {
+		return nil, offset, err
+	}
+	end := bytes.LastIndexByte(data, '\n')
+	if end < 0 {
+		return nil, offset, nil
+	}
+	var lines []string
+	for _, l := range bytes.Split(data[:end], []byte{'\n'}) {
+		if l = bytes.TrimSpace(l); len(l) > 0 {
+			lines = append(lines, string(l))
+		}
+	}
+	return lines, offset + int64(end) + 1, nil
+}
+
+// Signature changes whenever a recent task is created, updated or deleted.
+func Signature() string {
+	all, _ := ids()
+	if len(all) > 200 {
+		all = all[:200]
+	}
+	h := fnv.New64a()
+	for _, id := range all {
+		fi, err := os.Stat(filepath.Join(Dir(id), fileTask))
+		if err != nil {
+			continue
+		}
+		fmt.Fprintf(h, "%s:%d:%d;", id, fi.ModTime().UnixNano(), fi.Size())
+	}
+	return strconv.FormatUint(h.Sum64(), 36)
 }
 
 // Stderr returns the tail of the task's stderr log.
