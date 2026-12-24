@@ -18,9 +18,15 @@ func RunInteractive(a *adapter.Adapter, p Profile, args []string) (int, error) {
 	if _, err := os.Stat(p.Home); err != nil {
 		return 1, fmt.Errorf("profile home %s does not exist", p.Home)
 	}
+	if err := CheckIsolation(a, p); err != nil {
+		return 1, err
+	}
 	exe, err := exec.LookPath(a.Executable)
 	if err != nil {
 		return 1, fmt.Errorf("%s not found on PATH", a.Executable)
+	}
+	if err := platform.CheckBatchArgs(exe, args); err != nil {
+		return 1, err
 	}
 	cmd := exec.Command(exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr

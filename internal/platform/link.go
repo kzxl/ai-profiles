@@ -21,6 +21,9 @@ func Link(path, target string) (string, error) {
 	if err != nil {
 		return "missing-target", nil
 	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return "", err
+	}
 	if fi.IsDir() {
 		if runtime.GOOS == "windows" {
 			if out, err := exec.Command("cmd", "/c", "mklink", "/J", path, target).CombinedOutput(); err != nil {

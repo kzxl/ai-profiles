@@ -1,8 +1,12 @@
-import { $, api, enc, esc, fmtAgo, guarded, loadProfiles, modal, on, profileKey, profilePath, store, toast } from '../core.js';
+import { $, api, enc, esc, fmtAgo, fmtTime, guarded, kindLabel, loadProfiles, modal, on, profileKey, profilePath, store, toast, toolInfo, usageHtml } from '../core.js';
 import { t } from '../i18n.js';
 
 // Login modal: runs `<tool> login` in the background and shows its URL / device code.
 export function loginModal(tool, name, device = false) {
+  if (toolInfo(tool)?.loginInteractive) {
+    guarded(async () => { await api('POST', profilePath(tool, name) + '/login', { window: true }); toast(t('pr.consoleLogin')); });
+    return;
+  }
   const key = tool + '/' + name;
   let sessionId = null, stopped = false;
   const m = modal({
@@ -24,6 +28,7 @@ export function loginModal(tool, name, device = false) {
     onClose: () => { stopped = true; off(); },
   });
   const body = $('#lgBody', m.el);
+  const hasDevice = (toolInfo(tool)?.deviceAuthArgs || []).length > 0;
 
   const render = (ls) => {
     const urls = ls.urls.map((u) => `<div class="url-row"><a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(u)}</a>
@@ -37,7 +42,7 @@ export function loginModal(tool, name, device = false) {
     body.innerHTML = `${urls ? `<p>${esc(t('lg.openUrl'))}</p>${urls}` : ''}
       ${ls.code ? `<p>${esc(t('lg.code'))}</p><div class="code-big" aria-label="code">${esc(ls.code)} <button class="small ghost" data-copy="${esc(ls.code)}">${esc(t('common.copy'))}</button></div>` : ''}
       ${state}
-      ${!ls.device && ls.status !== 'succeeded' ? `<button class="small ghost" id="lgDevice">${esc(t('lg.device'))}</button>` : ''}
+      ${!ls.device && hasDevice && ls.status !== 'succeeded' ? `<button class="small ghost" id="lgDevice">${esc(t('lg.device'))}</button>` : ''}
       <details ${ls.status === 'failed' ? 'open' : ''}><summary>${esc(t('lg.output'))}</summary><pre>${esc(ls.output || '')}</pre></details>`;
     if (ls.status === 'succeeded') loadProfiles().then(() => emitLocal());
   };
@@ -65,17 +70,47 @@ export function loginModal(tool, name, device = false) {
 
 let emitLocal = () => {};
 
+const splitTags = (s) => String(s || '').split(',').map((x) => x.trim()).filter(Boolean);
+
+// Model/effort fields with suggestions loaded from /api/models.
+function defaultsFields(prefix = '') {
+  return `<label>${esc(t('pr.tags'))}<input name="tags" placeholder="frontend, review" autocomplete="off"><small class="muted">${esc(t('pr.tagsHint'))}</small></label>
+    <div class="form-grid">
+      <label>${esc(t('pr.defModel'))}<input name="defaultModel" list="${prefix}models" placeholder="${esc(t('pr.toolDefault'))}" autocomplete="off"><datalist id="${prefix}models"></datalist></label>
+      <label>${esc(t('pr.defEffort'))}<input name="defaultEffort" list="${prefix}efforts" placeholder="${esc(t('pr.toolDefault'))}" autocomplete="off"><datalist id="${prefix}efforts"></datalist></label>
+    </div>`;
+}
+
+async function fillModelLists(root, tool, prefix = '') {
+  const m = await api('GET', '/api/models?tool=' + enc(tool)).catch(() => null);
+  if (!m) return;
+  $(`#${prefix}models`, root).innerHTML = m.models.map((x) => `<option value="${esc(x)}">`).join('');
+  $(`#${prefix}efforts`, root).innerHTML = m.efforts.map((x) => `<option value="${esc(x)}">`).join('');
+  const effort = $('[name=defaultEffort]', root);
+  if (effort) effort.disabled = !(toolInfo(tool)?.exec?.effortArgs || []).length;
+}
+
+function toolOption(x) {
+  const v = x.versionInfo || {};
+  const blocked = !x.installed || (v.min && !v.meetsMin);
+  const note = !x.installed ? t('pr.notInstalled') : v.min && !v.meetsMin ? `${v.version} · ${t('pr.tooOld', { v: v.min })}` : v.version || '';
+  return `<option value="${esc(x.name)}" ${blocked ? 'disabled' : ''}>${esc(x.displayName || x.name)}${note ? ` — ${esc(note)}` : ''}</option>`;
+}
+
 function addModal() {
   const tools = store.tools;
-  modal({
-    title: t('pr.add'),
+  const m = modal({
+    title: t('pr.add'), wide: true,
     body: `<form id="addForm" class="form">
-      <label>${esc(t('pr.form.tool'))}<select name="tool">${tools.map((x) => `<option ${x.installed ? '' : 'disabled'}>${esc(x.name)}</option>`).join('')}</select></label>
-      <label>${esc(t('pr.form.name'))}<input name="name" required pattern="[a-z0-9][a-z0-9_-]{0,31}" placeholder="work" autocomplete="off"><small class="muted">${esc(t('pr.form.nameHint'))}</small></label>
+      <div class="form-grid">
+        <label>${esc(t('pr.form.tool'))}<select name="tool">${tools.map(toolOption).join('')}</select></label>
+        <label>${esc(t('pr.form.name'))}<input name="name" required pattern="[a-z0-9][a-z0-9_-]{0,31}" placeholder="work" autocomplete="off"><small class="muted">${esc(t('pr.form.nameHint'))}</small></label>
+      </div>
       <label>${esc(t('pr.form.note'))}<input name="note" placeholder="Team plan · project X"></label>
+      ${defaultsFields('add-')}
       <label>${esc(t('pr.form.parallel'))}<input name="maxParallel" type="number" min="1" max="16" value="2"></label>
       <label class="check"><input type="checkbox" name="login" checked> ${esc(t('pr.form.login'))}</label>
-      <label class="check"><input type="checkbox" name="deviceAuth"> ${esc(t('pr.form.device'))}</label>
+      <label class="check" id="addDevice"><input type="checkbox" name="deviceAuth"> ${esc(t('pr.form.device'))}</label>
     </form>`,
     actions: [
       { label: t('common.cancel'), kind: 'ghost' },
@@ -85,6 +120,7 @@ function addModal() {
         const f = new FormData(form);
         const res = await api('POST', '/api/profiles', {
           tool: f.get('tool'), name: f.get('name'), note: f.get('note'), maxParallel: Number(f.get('maxParallel')) || 0,
+          tags: splitTags(f.get('tags')), defaultModel: f.get('defaultModel') || '', defaultEffort: f.get('defaultEffort') || '',
         });
         toast(t('pr.created', { p: profileKey(res.profile) }));
         emitLocal();
@@ -92,6 +128,46 @@ function addModal() {
       } },
     ],
   });
+  const sel = $('[name=tool]', m.el);
+  if (sel.selectedOptions[0]?.disabled) {
+    const first = [...sel.options].find((o) => !o.disabled);
+    if (first) sel.value = first.value;
+  }
+  const onTool = () => {
+    fillModelLists(m.el, sel.value, 'add-');
+    $('#addDevice', m.el).hidden = !(toolInfo(sel.value)?.deviceAuthArgs || []).length;
+  };
+  sel.addEventListener('change', onTool);
+  onTool();
+}
+
+function editModal(p) {
+  const m = modal({
+    title: t('pr.editTitle', { p: profileKey(p) }), wide: true,
+    body: `<form class="form" id="editForm">
+      ${p.isDefault ? `<p class="muted small">${esc(t('pr.defaultMeta'))}</p>` : ''}
+      <label>${esc(t('pr.note'))}<input name="note"></label>
+      ${defaultsFields('edit-')}
+    </form>`,
+    actions: [
+      { label: t('common.cancel'), kind: 'ghost' },
+      { label: t('common.save'), onClick: async (el) => {
+        const f = new FormData($('#editForm', el));
+        await api('PATCH', profilePath(p.tool, p.name), {
+          note: f.get('note'), tags: splitTags(f.get('tags')),
+          defaultModel: f.get('defaultModel') || '', defaultEffort: f.get('defaultEffort') ?? p.defaultEffort ?? '',
+        });
+        toast(t('pr.saved', { p: profileKey(p) }));
+        emitLocal();
+      } },
+    ],
+  });
+  const form = $('#editForm', m.el);
+  form.note.value = p.note || '';
+  form.tags.value = (p.tags || []).join(', ');
+  form.defaultModel.value = p.defaultModel || '';
+  form.defaultEffort.value = p.defaultEffort || '';
+  fillModelLists(m.el, p.tool, 'edit-');
 }
 
 function removeModal(p) {
@@ -121,46 +197,48 @@ function removeModal(p) {
   });
 }
 
-function noteModal(p) {
-  modal({
-    title: t('pr.editNote') + ' · ' + profileKey(p),
-    body: `<form class="form" id="noteForm"><label>${esc(t('pr.note'))}<input name="note" value="${esc(p.note)}"></label></form>`,
-    actions: [
-      { label: t('common.cancel'), kind: 'ghost' },
-      { label: t('common.save'), onClick: async (el) => {
-        await api('PATCH', profilePath(p.tool, p.name), { note: new FormData($('#noteForm', el)).get('note') });
-        emitLocal();
-      } },
-    ],
-  });
+function cooldownHtml(p) {
+  const c = p.cooldown;
+  if (!c) return '';
+  const until = c.until ? ' ' + t('pr.until', { t: fmtTime(c.until) }) : '';
+  return `<div class="cooldown callout ${c.kind === 'auth' ? 'warn' : 'fail'} small" title="${esc(c.message || '')}">
+    <span>⏸ ${esc(t('pr.cooldown', { kind: kindLabel(c.kind) }))}${esc(until)}</span>
+    <button class="small ghost" data-act="clearCooldown">${esc(t('pr.clearCooldown'))}</button></div>`;
 }
 
-function profileCard(p, stats, issues) {
+function profileCard(p, issues) {
   const acc = p.account || {};
   const key = profileKey(p);
-  const st = stats[key] || {};
+  const tool = toolInfo(p.tool);
+  const version = tool?.versionInfo?.version;
   const login = !p.exists ? `<span class="pill fail">${esc(t('pr.missing'))}</span>`
     : acc.loggedIn ? `<span class="pill ok">${esc(t('pr.loggedIn'))}</span>` : `<span class="pill warn">${esc(t('pr.notLoggedIn'))}</span>`;
   const health = issues.length
     ? `<a class="pill ${issues.some((c) => c.status === 'FAIL') ? 'fail' : 'warn'}" href="#/doctor" title="${esc(issues.map((c) => c.check + ': ' + c.detail).join('\n'))}">${esc(t('pr.health', { n: issues.length }))}</a>`
     : `<span class="pill muted-pill">${esc(t('pr.healthy'))}</span>`;
-  const lastErr = st.lastError && st.lastError.id === st.lastTask?.id
-    ? `<a class="last-error" href="#/tasks/${esc(st.lastError.id)}" title="${esc(st.lastError.error)}">⚠ ${esc(t('pr.lastError'))} · ${esc(fmtAgo(st.lastError.created))}: ${esc((st.lastError.error || '').slice(0, 90))}</a>` : '';
+  const le = p.lastError;
+  const lastErr = le && !p.cooldown && le.taskId && p.failed24h
+    ? `<a class="last-error" href="#/tasks/${esc(le.taskId)}" title="${esc(le.message)}">⚠ ${esc(t('pr.lastError'))}${le.kind ? ' · ' + esc(kindLabel(le.kind)) : ''} · ${esc(fmtAgo(le.at))}: ${esc((le.message || '').slice(0, 90))}</a>` : '';
+  const defaults = [p.defaultModel, p.defaultEffort].filter(Boolean).join(' · ');
   return `<article class="pcard" data-key="${esc(key)}">
     <div class="pcard-head">
-      <span class="tool-tag">${esc(p.tool)}</span>
+      <span class="tool-tag" title="${esc((tool?.displayName || p.tool) + (version ? ' ' + version : ''))}">${esc(p.tool)}</span>
       <h3>${esc(p.name)}${p.isDefault ? ` <span class="muted small">(${esc(t('pr.normalHome'))})</span>` : ''}</h3>
-      <button class="icon ghost small" data-act="note" title="${esc(t('pr.editNote'))}" aria-label="${esc(t('pr.editNote'))}" ${p.isDefault ? 'hidden' : ''}>✎</button>
+      <button class="icon ghost small" data-act="edit" title="${esc(t('pr.edit'))}" aria-label="${esc(t('pr.edit'))}">✎</button>
     </div>
     <div class="pcard-acc">${esc(acc.account || acc.mode || '—')}${acc.plan ? ` <span class="chip">${esc(acc.plan)}</span>` : ''}</div>
     ${p.note ? `<div class="muted small">${esc(p.note)}</div>` : ''}
+    ${(p.tags || []).length || defaults ? `<div class="pcard-tags">${(p.tags || []).map((x) => `<span class="chip tag">#${esc(x)}</span>`).join(' ')}
+      ${defaults ? `<span class="chip model" title="${esc(t('pr.defModel'))}">⚙ ${esc(defaults)}</span>` : ''}</div>` : ''}
     <div class="pcard-pills">${login} ${health}</div>
+    ${cooldownHtml(p)}
+    ${usageHtml(p.usage)}
     ${p.canExec ? `<div class="pcard-stats small">
-      <span>${esc(t('pr.running', { r: st.running || 0, q: st.queued || 0 }))}</span>
-      <span class="muted">${esc(t('pr.day', { ok: st.succeeded24h || 0, fail: st.failed24h || 0 }))}</span>
+      <span>${esc(t('pr.running', { r: p.running || 0, q: p.queued || 0 }))}</span>
+      <span class="muted">${esc(t('pr.day', { ok: p.succeeded24h || 0, fail: p.failed24h || 0 }))}</span>
     </div>
     <label class="pcard-par small">${esc(t('pr.parallel'))}
-      ${p.isDefault ? `<b>${p.maxParallel}</b>` : `<input type="number" min="1" max="16" value="${p.maxParallel}" data-act="parallel" aria-label="${esc(t('pr.parallel'))}">`}
+      <input type="number" min="1" max="16" value="${p.maxParallel}" data-act="parallel" aria-label="${esc(t('pr.parallel'))}">
     </label>` : `<div class="muted small">${esc(t('pr.noExec'))}</div>`}
     ${lastErr}
     <div class="pcard-actions">
@@ -175,11 +253,16 @@ function profileCard(p, stats, issues) {
 export default {
   id: 'profiles', icon: '◉', key: 'p',
   mount(root) {
-    root.innerHTML = `<div class="toolbar"><button id="addBtn">+ ${esc(t('pr.add'))}</button></div><div id="cards" class="cards"></div>`;
+    root.innerHTML = `<div class="toolbar"><button id="addBtn">+ ${esc(t('pr.add'))}</button>
+      <select id="toolFilter" aria-label="${esc(t('pr.form.tool'))}"><option value="">${esc(t('common.all'))}</option>
+      ${store.tools.map((x) => `<option value="${esc(x.name)}">${esc(x.displayName || x.name)}</option>`).join('')}</select></div>
+      <div id="cards" class="cards"></div>`;
     let checks = [];
+    const filter = $('#toolFilter', root);
+    filter.value = localStorage.getItem('aipToolFilter') || '';
     const render = () => {
-      const ps = store.profiles;
-      $('#cards', root).innerHTML = ps.length ? ps.map((p) => profileCard(p, store.stats?.profiles || {},
+      const ps = store.profiles.filter((p) => !filter.value || p.tool === filter.value);
+      $('#cards', root).innerHTML = ps.length ? ps.map((p) => profileCard(p,
         checks.filter((c) => (c.status === 'FAIL' || c.status === 'WARN') && c.check.startsWith(profileKey(p) + ' ')))).join('')
         : `<p class="muted">${esc(t('pr.empty'))}</p>`;
     };
@@ -188,16 +271,22 @@ export default {
     emitLocal = () => { load(); loadDoctor(); };
 
     $('#addBtn', root).addEventListener('click', addModal);
+    filter.addEventListener('change', () => { localStorage.setItem('aipToolFilter', filter.value); render(); });
     root.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');
       if (!b || b.dataset.act === 'parallel') return;
-      const p = store.profiles.find((x) => profileKey(x) === b.closest('[data-key]').dataset.key);
+      const p = store.profiles.find((x) => profileKey(x) === b.closest('[data-key]')?.dataset.key);
       if (!p) return;
       switch (b.dataset.act) {
         case 'login': loginModal(p.tool, p.name); break;
         case 'terminal': guarded(async () => { await api('POST', profilePath(p.tool, p.name) + '/terminal', {}); toast(t('pr.terminal') + ' · ' + profileKey(p)); }); break;
         case 'remove': removeModal(p); break;
-        case 'note': noteModal(p); break;
+        case 'edit': editModal(p); break;
+        case 'clearCooldown': guarded(async () => {
+          await api('DELETE', profilePath(p.tool, p.name) + '/cooldown');
+          toast(t('pr.cooldownCleared', { p: profileKey(p) }));
+          load();
+        }); break;
       }
     });
     root.addEventListener('change', (e) => {

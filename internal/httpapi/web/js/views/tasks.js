@@ -1,4 +1,4 @@
-import { $, api, copy, duration, enc, esc, fmtTime, guarded, isActive, modal, on, profileKey, sourceLabel, statusBadge, store, stream, toast, loadProfiles } from '../core.js';
+import { $, api, copy, duration, enc, esc, fmtTime, guarded, isActive, kindLabel, modal, on, profileKey, sourceLabel, statusBadge, store, stream, toast, loadProfiles } from '../core.js';
 import { t } from '../i18n.js';
 import { markdown } from '../markdown.js';
 import { Timeline } from '../timeline.js';
@@ -69,9 +69,13 @@ export default {
         [t('tk.meta.cwd'), `<code>${esc(tk.cwd)}</code>`],
         [t('tk.meta.sandbox'), esc(tk.sandbox)],
         tk.model && [t('tk.meta.model'), esc(tk.model)],
+        tk.effort && [t('tk.meta.effort'), esc(tk.effort)],
         [t('tk.meta.source'), esc(sourceLabel(tk.source))],
         [t('tk.meta.duration'), esc(duration(tk))],
         tk.exitCode != null && [t('tk.meta.exit'), esc(tk.exitCode)],
+        tk.errorKind && [t('tk.meta.kind'), `<span class="s-failed">${esc(kindLabel(tk.errorKind))}</span>`],
+        tk.retryAt && [t('tk.meta.retryAt'), esc(fmtTime(tk.retryAt))],
+        tk.attempts > 1 && [t('tk.meta.attempts'), esc(tk.attempts)],
         tk.resumeOf && [t('tk.meta.resumeOf'), `<a href="#/tasks/${esc(tk.resumeOf)}">${esc(tk.resumeOf)}</a>`],
         tk.sessionId && [t('tk.meta.session'), `<code class="small">${esc(tk.sessionId)}</code>`],
       ].filter(Boolean);
@@ -129,11 +133,12 @@ export default {
       if (!id) { detail = null; el('detail').innerHTML = `<p class="muted empty-detail">${esc(t('tk.pickOne'))}</p>`; return; }
       el('detail').innerHTML = `<p class="muted">${esc(t('common.loading'))}</p>`;
       detail = null;
-      const timeline = new Timeline();
+      let timeline = new Timeline();
       const raw = [];
       guarded(async () => {
         const d = await api('GET', `/api/tasks/${enc(id)}?events=1`);
         if (selected !== id) return;
+        timeline = new Timeline(d.task.format);
         detail = { task: d.task, prompt: d.prompt, stderr: d.stderr, timeline, raw };
         renderDetail();
         stopStream = stream(`/api/tasks/${enc(id)}/stream?offset=0`, {

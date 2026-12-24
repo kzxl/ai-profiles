@@ -1,0 +1,40 @@
+{
+  "name": "gemini",
+  "displayName": "Gemini CLI",
+  "executable": "gemini",
+  "homeEnvVar": "GEMINI_CLI_HOME",
+  "defaultHome": "~",
+  "extraEnv": {},
+  "loginArgs": [],
+  "deviceAuthArgs": [],
+  "initConfig": [],
+  "sharedAssets": [".gemini/GEMINI.md", ".gemini/commands", ".gemini/extensions"],
+  "neverShare": [".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/settings.json", ".gemini/tmp"],
+  "accountInfo": { "kind": "json-path", "file": ".gemini/google_accounts.json", "emailPath": "active" },
+  "version": { "args": ["--version"], "min": "0.25.0", "npmPackage": "@google/gemini-cli" },
+  "exec": {
+    "args": ["-o", "stream-json"],
+    "sandboxModeArgs": {
+      "read-only": ["--approval-mode", "default"],
+      "workspace-write": ["--approval-mode", "auto_edit"]
+    },
+    "modelArgs": ["-m", "{model}"],
+    "promptArgs": [],
+    "resume": {
+      "args": ["-o", "stream-json", "--resume", "{session}"],
+      "sandboxModeArgs": {
+        "read-only": ["--approval-mode", "default"],
+        "workspace-write": ["--approval-mode", "auto_edit"]
+      },
+      "modelArgs": ["-m", "{model}"],
+      "promptArgs": []
+    },
+    "sandboxes": ["read-only", "workspace-write"],
+    "defaultSandbox": "read-only",
+    "models": ["gemini-2.5-pro", "gemini-2.5-flash"],
+    "eventFormat": "gemini",
+    "sessionEvent": { "typeField": "type", "type": "init", "path": "session_id" },
+    "errorEvents": { "typeField": "type", "types": ["error", "result"], "messagePaths": ["error.message", "message"] },
+    "lastMessage": { "typeField": "type", "types": ["message"], "path": "content", "join": true, "where": { "role": "assistant" } }
+  }
+}

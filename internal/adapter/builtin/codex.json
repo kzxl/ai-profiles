@@ -1,5 +1,6 @@
 {
   "name": "codex",
+  "displayName": "OpenAI Codex",
   "executable": "codex",
   "homeEnvVar": "CODEX_HOME",
   "defaultHome": "~/.codex",
@@ -17,19 +18,29 @@
   "sharedAssets": ["AGENTS.md", "skills"],
   "neverShare": ["auth.json", "config.toml", "sessions", "history.jsonl", "session_index.jsonl", "*.sqlite"],
   "accountInfo": { "kind": "codex-auth-json", "file": "auth.json" },
+  "usage": { "kind": "codex-rollout" },
+  "version": { "args": ["--version"], "npmPackage": "@openai/codex" },
+  "modelsCache": {
+    "file": "models_cache.json", "path": "models", "idField": "slug",
+    "hideField": "visibility", "hideValue": "hide",
+    "effortsField": "supported_reasoning_levels", "effortKey": "effort"
+  },
   "exec": {
     "args": ["exec", "--json", "--skip-git-repo-check", "-C", "{cwd}", "-o", "{output}"],
     "sandboxArgs": ["-s", "{sandbox}"],
     "modelArgs": ["-m", "{model}"],
+    "effortArgs": ["-c", "model_reasoning_effort=\"{effort}\""],
     "promptArgs": ["-"],
     "resume": {
       "args": ["exec", "resume", "--json", "--skip-git-repo-check", "-o", "{output}"],
       "sandboxArgs": ["-c", "sandbox_mode=\"{sandbox}\""],
       "modelArgs": ["-m", "{model}"],
+      "effortArgs": ["-c", "model_reasoning_effort=\"{effort}\""],
       "promptArgs": ["{session}", "-"]
     },
     "sandboxes": ["read-only", "workspace-write"],
     "defaultSandbox": "read-only",
+    "eventFormat": "codex",
     "sessionEvent": { "typeField": "type", "type": "thread.started", "path": "thread_id" },
     "errorEvents": {
       "typeField": "type",

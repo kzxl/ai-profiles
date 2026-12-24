@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -33,12 +34,15 @@ type AccountSpec struct {
 }
 
 // ExecArgs builds one command line. Placeholders: {cwd}, {output}, {sandbox},
-// {model}, {session}. The prompt is written to stdin.
+// {model}, {effort}, {session}, {promptFile}. The prompt is also written to stdin.
 type ExecArgs struct {
 	Args        []string `json:"args"`
 	SandboxArgs []string `json:"sandboxArgs"`
-	ModelArgs   []string `json:"modelArgs"`
-	PromptArgs  []string `json:"promptArgs"`
+	// SandboxModeArgs maps a sandbox mode to tool-specific flags; it wins over SandboxArgs.
+	SandboxModeArgs map[string][]string `json:"sandboxModeArgs,omitempty"`
+	ModelArgs       []string            `json:"modelArgs"`
+	EffortArgs      []string            `json:"effortArgs,omitempty"`
+	PromptArgs      []string            `json:"promptArgs"`
 }
 
 // ExecSpec describes how to run non-interactive tasks.
@@ -48,12 +52,25 @@ type ExecSpec struct {
 	Resume         *ExecArgs `json:"resume,omitempty"`
 	Sandboxes      []string  `json:"sandboxes"`
 	DefaultSandbox string    `json:"defaultSandbox"`
+	// Efforts lists accepted reasoning-effort values (empty = any, if EffortArgs is set).
+	Efforts []string `json:"efforts,omitempty"`
+	// Models are suggestions only; any model name the CLI accepts may be used.
+	Models []string `json:"models,omitempty"`
+	// EventFormat names the event stream dialect so UIs can render it: codex | claude | opencode | gemini.
+	EventFormat string `json:"eventFormat,omitempty"`
 	// SessionEvent finds the session id in the JSON event stream (stdout).
 	SessionEvent *EventField `json:"sessionEvent,omitempty"`
 	// ErrorEvents finds the failure reason in the JSON event stream.
 	ErrorEvents *ErrorEvents `json:"errorEvents,omitempty"`
+	// LastMessage extracts the final answer when the CLI cannot write it to {output}.
+	LastMessage *MessageSpec `json:"lastMessage,omitempty"`
+	// UsageEvent carries rate-limit/usage info inside the event stream.
+	UsageEvent *UsageEvent `json:"usageEvent,omitempty"`
+	// ErrorKinds classify failures (checked before the built-in patterns).
+	ErrorKinds []ErrorKind `json:"errorKinds,omitempty"`
 }
 
+// EventField selects a value from events whose TypeField equals Type (any event if Type is empty).
 type EventField struct {
 	TypeField string `json:"typeField"`
 	Type      string `json:"type"`
@@ -66,29 +83,95 @@ type ErrorEvents struct {
 	MessagePaths []string `json:"messagePaths"` // dotted paths tried in order
 }
 
+// MessageSpec picks the answer text from events: the last match, or all matches joined.
+type MessageSpec struct {
+	TypeField string            `json:"typeField"`
+	Types     []string          `json:"types"`
+	Path      string            `json:"path"`
+	Join      bool              `json:"join,omitempty"`
+	Where     map[string]string `json:"where,omitempty"` // extra field == value filters
+}
+
+type UsageEvent struct {
+	TypeField string `json:"typeField"`
+	Type      string `json:"type"`
+	Path      string `json:"path"`
+	Kind      string `json:"kind"` // registered usage parser
+}
+
+type ErrorKind struct {
+	Kind    string `json:"kind"`    // rate_limited | out_of_credits | auth | ...
+	Pattern string `json:"pattern"` // regular expression matched against the error text
+}
+
+// VersionSpec tells how to read the installed CLI version.
+type VersionSpec struct {
+	Args  []string `json:"args,omitempty"`  // default ["--version"]
+	Regex string   `json:"regex,omitempty"` // first capture group or whole match; default semver
+	// Min is the oldest version whose home relocation works; older CLIs would
+	// silently use the default home, so profiles are refused.
+	Min        string `json:"min,omitempty"`
+	NpmPackage string `json:"npmPackage,omitempty"` // for the opt-in latest-version lookup
+}
+
+// ModelsCache reads model suggestions from the CLI's own cache file in the profile home.
+type ModelsCache struct {
+	File string `json:"file"`
+	Path string `json:"path"` // dotted path to an array of objects, or an object keyed by model id
+	// IDField names the id field of array items; empty means the object keys are the ids.
+	IDField      string `json:"idField,omitempty"`
+	HideField    string `json:"hideField,omitempty"`
+	HideValue    string `json:"hideValue,omitempty"`
+	EffortsField string `json:"effortsField,omitempty"` // array of strings or of objects with EffortKey
+	EffortKey    string `json:"effortKey,omitempty"`
+}
+
+// UsageSpec reads plan usage for a profile from local files.
+type UsageSpec struct {
+	Kind string `json:"kind"` // registered usage reader, e.g. codex-rollout
+}
+
 type Adapter struct {
-	Name           string            `json:"name"`
-	Executable     string            `json:"executable"`
-	HomeEnvVar     string            `json:"homeEnvVar"`
+	Name        string `json:"name"`
+	DisplayName string `json:"displayName,omitempty"`
+	Executable  string `json:"executable"`
+	// HomeEnvVar is set to the profile home; ExtraEnv values may use {home}.
+	HomeEnvVar     string            `json:"homeEnvVar,omitempty"`
 	DefaultHome    string            `json:"defaultHome"`
 	ExtraEnv       map[string]string `json:"extraEnv"`
 	LoginArgs      []string          `json:"loginArgs"`
 	DeviceAuthArgs []string          `json:"deviceAuthArgs"`
-	InitConfig     []InitConfig      `json:"initConfig"`
-	SharedAssets   []string          `json:"sharedAssets"`
-	NeverShare     []string          `json:"neverShare"`
-	AccountInfo    AccountSpec       `json:"accountInfo"`
-	Exec           *ExecSpec         `json:"exec,omitempty"`
-	Source         string            `json:"source"`
+	// LoginInteractive means the login command needs a real console (menus), so it opens a window.
+	LoginInteractive bool         `json:"loginInteractive,omitempty"`
+	InitConfig       []InitConfig `json:"initConfig"`
+	SharedAssets     []string     `json:"sharedAssets"`
+	NeverShare       []string     `json:"neverShare"`
+	AccountInfo      AccountSpec  `json:"accountInfo"`
+	Usage            *UsageSpec   `json:"usage,omitempty"`
+	Version          *VersionSpec `json:"version,omitempty"`
+	ModelsCache      *ModelsCache `json:"modelsCache,omitempty"`
+	Exec             *ExecSpec    `json:"exec,omitempty"`
+	Source           string       `json:"source"`
 }
 
 // Env returns the variables that point the CLI at home.
 func (a *Adapter) Env(home string) map[string]string {
-	env := map[string]string{a.HomeEnvVar: home}
+	env := map[string]string{}
+	if a.HomeEnvVar != "" {
+		env[a.HomeEnvVar] = home
+	}
 	for k, v := range a.ExtraEnv {
-		env[k] = v
+		env[k] = filepath.FromSlash(strings.ReplaceAll(v, "{home}", filepath.ToSlash(home)))
 	}
 	return env
+}
+
+// Label is the human-readable tool name.
+func (a *Adapter) Label() string {
+	if a.DisplayName != "" {
+		return a.DisplayName
+	}
+	return a.Name
 }
 
 func Parse(data []byte, source string) (*Adapter, error) {
@@ -96,20 +179,49 @@ func Parse(data []byte, source string) (*Adapter, error) {
 	if err := json.Unmarshal(data, &a); err != nil {
 		return nil, fmt.Errorf("adapter %s: %w", source, err)
 	}
-	for _, kv := range [][2]string{{"name", a.Name}, {"executable", a.Executable}, {"homeEnvVar", a.HomeEnvVar}, {"defaultHome", a.DefaultHome}} {
+	for _, kv := range [][2]string{{"name", a.Name}, {"executable", a.Executable}, {"defaultHome", a.DefaultHome}} {
 		if strings.TrimSpace(kv[1]) == "" {
 			return nil, fmt.Errorf("adapter %s: missing required key %q", source, kv[0])
 		}
+	}
+	if a.HomeEnvVar == "" && !a.usesHome() {
+		return nil, fmt.Errorf("adapter %s: set homeEnvVar or an extraEnv value containing {home}", source)
 	}
 	a.DefaultHome = platform.ExpandPath(a.DefaultHome)
 	if a.AccountInfo.Kind == "" {
 		a.AccountInfo.Kind = "none"
 	}
-	if a.Exec != nil && a.Exec.DefaultSandbox == "" && len(a.Exec.Sandboxes) > 0 {
-		a.Exec.DefaultSandbox = a.Exec.Sandboxes[0]
+	if a.Exec != nil {
+		if a.Exec.DefaultSandbox == "" && len(a.Exec.Sandboxes) > 0 {
+			a.Exec.DefaultSandbox = a.Exec.Sandboxes[0]
+		}
+		for _, s := range a.Exec.Sandboxes {
+			if s == "danger-full-access" {
+				return nil, fmt.Errorf("adapter %s: sandbox %q is not allowed for headless tasks", source, s)
+			}
+		}
+		for _, k := range a.Exec.ErrorKinds {
+			if _, err := regexp.Compile(k.Pattern); err != nil {
+				return nil, fmt.Errorf("adapter %s: errorKinds %s: %w", source, k.Kind, err)
+			}
+		}
+	}
+	if a.Version != nil && a.Version.Regex != "" {
+		if _, err := regexp.Compile(a.Version.Regex); err != nil {
+			return nil, fmt.Errorf("adapter %s: version.regex: %w", source, err)
+		}
 	}
 	a.Source = source
 	return &a, nil
+}
+
+func (a *Adapter) usesHome() bool {
+	for _, v := range a.ExtraEnv {
+		if strings.Contains(v, "{home}") {
+			return true
+		}
+	}
+	return false
 }
 
 // Registry is a snapshot of all known adapters.

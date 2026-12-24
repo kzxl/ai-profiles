@@ -1,0 +1,43 @@
+{
+  "name": "grok",
+  "displayName": "Grok Build",
+  "executable": "grok",
+  "homeEnvVar": "GROK_HOME",
+  "defaultHome": "~/.grok",
+  "extraEnv": {},
+  "loginArgs": ["login"],
+  "deviceAuthArgs": ["login", "--device-auth"],
+  "initConfig": [],
+  "sharedAssets": ["skills", "agents", "AGENTS.md"],
+  "neverShare": ["auth.json", "auth.json.lock", "config.toml", "sessions", "memory-v2", "agent-host-daemon", "worktrees.db"],
+  "accountInfo": { "kind": "grok-auth-json", "file": "auth.json" },
+  "version": { "args": ["--version"] },
+  "modelsCache": { "file": "models_cache.json", "path": "models" },
+  "exec": {
+    "args": ["-p", "--output-format", "stream-json"],
+    "sandboxModeArgs": {
+      "read-only": ["--permission-mode", "plan"],
+      "workspace-write": ["--permission-mode", "acceptEdits"]
+    },
+    "modelArgs": ["-m", "{model}"],
+    "effortArgs": ["--reasoning-effort", "{effort}"],
+    "promptArgs": [],
+    "resume": {
+      "args": ["-p", "--output-format", "stream-json", "-r", "{session}"],
+      "sandboxModeArgs": {
+        "read-only": ["--permission-mode", "plan"],
+        "workspace-write": ["--permission-mode", "acceptEdits"]
+      },
+      "modelArgs": ["-m", "{model}"],
+      "effortArgs": ["--reasoning-effort", "{effort}"],
+      "promptArgs": []
+    },
+    "sandboxes": ["read-only", "workspace-write"],
+    "defaultSandbox": "read-only",
+    "efforts": ["none", "minimal", "low", "medium", "high", "xhigh", "max"],
+    "eventFormat": "claude",
+    "sessionEvent": { "typeField": "type", "type": "system", "path": "session_id" },
+    "errorEvents": { "typeField": "type", "types": ["error", "result"], "messagePaths": ["message", "errors.0", "result"] },
+    "lastMessage": { "typeField": "type", "types": ["result"], "path": "result" }
+  }
+}

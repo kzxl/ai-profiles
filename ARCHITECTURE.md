@@ -16,6 +16,9 @@ flowchart TD
     Platform["internal/platform"]
     Integration["internal/integration"]
     Settings["internal/settings"]
+    ToolVer["internal/toolver"]
+    State["internal/state"]
+    Usage["internal/usage"]
 
     CLI --> App
     HTTP --> App
@@ -32,6 +35,12 @@ flowchart TD
     Task --> Platform
     Account --> Adapter
     InitCfg --> Adapter
+    Profile --> ToolVer
+    Task --> State
+    Task --> Usage
+    State --> Usage
+    ToolVer --> Adapter
+    Usage --> Adapter
 ```
 
 Dependencies point downward only. Transports never touch profile or task internals; they call `app.Service`.
@@ -40,13 +49,16 @@ Dependencies point downward only. Transports never touch profile or task interna
 |---|---|
 | `platform` | Data paths, cross-process file locks and slots, junction/symlink/hardlink, env merging, process tree kill. Knows nothing about tools. |
 | `adapter` | Declarative description of a CLI (JSON). Built-ins embedded from `adapter/builtin/`, user adapters from `<root>/adapters/`. |
-| `account` | Reads the logged-in account from local files. Reader registry keyed by `accountInfo.kind`. |
+| `account` | Reads the logged-in account from local files (never tokens). Reader registry keyed by `accountInfo.kind`. |
+| `toolver` | Installed CLI version (`version.args` + regex, cached by executable size/mtime), latest npm release (opt-in, cached), and the `version.min` isolation guard. |
+| `usage` | Plan usage windows, credits and limit state. Readers (from files in a profile home, keyed by `usage.kind`) and parsers (from task events, keyed by `exec.usageEvent.kind`). |
+| `state` | `<root>/state/<tool>-<name>.json`: cooldown after a limit or login error, last known usage. Locked updates; expired cooldowns drop on read. |
 | `initcfg` | Writes and verifies required settings in new profiles. Format registry keyed by `initConfig[].format`. |
 | `profile` | `profiles.json` store (locked, atomic), add/update/remove, interactive launch, shims, Windows Terminal fragment, doctor with checker and fixer registries. |
-| `task` | Headless tasks: validation, on-disk records, runner with per-profile parallel slots, resume by session id, filters/prune, cancel via marker file, orphan detection, change signature. |
+| `task` | Headless tasks: validation (profile defaults, model/effort, cooldown, version guard), on-disk records, runner with per-profile parallel slots, error classification and same-profile retries, resume by session id, filters/prune, cancel via marker file, orphan detection, change signature. |
 | `settings` | `<root>/settings.json` (default sandbox, timeout, listen address). |
 | `integration` | Registers aip's MCP server with other tools (Cursor, Codex, Claude Code). Registry of `Integration{Status, Install}`; installs back up the target first. |
-| `app` | Facade combining the above, plus login sessions (background `login` with URL/code capture), stats, MCP client registry, server state and autostart. The only API transports use. |
+| `app` | Facade combining the above, plus login sessions (background `login` with URL/code capture), routing status (`ProfileStatuses`, `SuggestProfiles`, `Models`, `Tools`), stats, MCP client registry, server state and autostart. The only API transports use. |
 | `cli` / `httpapi` / `mcpserver` | Translate their protocol into `app.Service` calls. Each has its own command/route/tool registry. |
 | `httpapi/web` | Embedded UI as ES modules: `core.js` (API, SSE, modal), `i18n.js`, `markdown.js`, `timeline.js`, one module per view in `views/` registered in `main.js`. |
 
@@ -55,8 +67,14 @@ Dependencies point downward only. Transports never touch profile or task interna
 | To add... | Do this | Code? |
 |---|---|---|
 | A new AI CLI | Drop `<root>/adapters/<tool>.json` (or add to `internal/adapter/builtin/`) | No |
-| Headless tasks for a CLI | Add an `exec` block to its adapter (args with `{cwd}`, `{output}`, `{sandbox}`, `{model}`; prompt on stdin; `errorEvents` to extract failure reasons) | No |
-| Resume for a CLI | Add `exec.resume` (same shape as the base args, plus `{session}`) and `exec.sessionEvent` (which event carries the session id) | No |
+| Headless tasks for a CLI | Add an `exec` block to its adapter (args with `{cwd}`, `{output}`, `{sandbox}`, `{model}`, `{effort}`; prompt on stdin; `sandboxModeArgs` when the CLI uses its own permission flags; `errorEvents` and `lastMessage` to read the result) | No |
+| Resume for a CLI | Add `exec.resume` (same shape as the base args, plus `{session}`) and `exec.sessionEvent` (which event carries the session id; empty `type` = any event) | No |
+| A CLI needing several env vars | `extraEnv` values may use `{home}`; `homeEnvVar` is then optional | No |
+| Version check / guard | `version` with `args`, `regex`, `min` (refuse non-default profiles below it), `npmPackage` (latest check) | No |
+| Model and effort suggestions | `exec.models`, `exec.efforts`, and `modelsCache` to read the tool's own model cache in each profile home | No |
+| Error classification | `exec.errorKinds: [{kind, pattern}]` (adapter patterns run before the built-in ones) | No |
+| Plan usage | Events: `exec.usageEvent` + `usage.RegisterParser("kind", fn)`. Files: `usage: {kind}` + `usage.RegisterReader("kind", fn)` | Small |
+| A UI timeline for a new event format | `exec.eventFormat` + a handler in `web/js/timeline.js` (unknown formats render raw) | Small |
 | A Doctor auto-fix | Return `Check{Fix: &Fix{Kind: "x"}}` from a checker and `profile.RegisterFixer("x", fn)` | Small |
 | One-click setup for another agent tool | `integration.Register("id", impl)` | Small |
 | A UI page | New module in `web/js/views/` exporting `{id, icon, key, mount(root, route)}`, add it to `views` in `main.js`, add `nav.<id>` to `i18n.js` | Small |
@@ -71,23 +89,41 @@ Dependencies point downward only. Transports never touch profile or task interna
 
 ### Adapter reference
 
+The built-ins in `internal/adapter/builtin/` are the best reference. Abridged `claude.json`:
+
 ```json
 {
   "name": "claude",
+  "displayName": "Claude Code",
   "executable": "claude",
   "homeEnvVar": "CLAUDE_CONFIG_DIR",
   "defaultHome": "~/.claude",
-  "extraEnv": { "DISABLE_AUTOUPDATER": "1" },
-  "loginArgs": [],
-  "deviceAuthArgs": [],
-  "initConfig": [],
+  "loginArgs": ["auth", "login"],
   "sharedAssets": ["CLAUDE.md", "skills", "agents", "commands"],
-  "neverShare": [".credentials.json", ".claude.json", "projects", "history.jsonl"],
-  "accountInfo": { "kind": "json-path", "file": ".claude.json", "emailPath": "oauthAccount.emailAddress" }
+  "neverShare": [".credentials.json", ".claude.json", "settings.json", "projects", "history.jsonl"],
+  "accountInfo": { "kind": "claude-config", "file": ".claude.json" },
+  "version": { "args": ["--version"], "npmPackage": "@anthropic-ai/claude-code" },
+  "exec": {
+    "args": ["-p", "--output-format", "stream-json", "--verbose"],
+    "sandboxModeArgs": { "read-only": ["--permission-mode", "plan"], "workspace-write": ["--permission-mode", "acceptEdits"] },
+    "modelArgs": ["--model", "{model}"],
+    "effortArgs": ["--effort", "{effort}"],
+    "resume": { "args": ["-p", "--output-format", "stream-json", "--verbose", "--resume", "{session}"] },
+    "sandboxes": ["read-only", "workspace-write"],
+    "efforts": ["low", "medium", "high", "xhigh", "max"],
+    "models": ["opus", "sonnet", "haiku"],
+    "eventFormat": "claude",
+    "sessionEvent": { "typeField": "type", "type": "system", "path": "session_id" },
+    "errorEvents": { "typeField": "type", "types": ["result", "error"], "messagePaths": ["result", "error.message", "message"] },
+    "lastMessage": { "typeField": "type", "types": ["result"], "path": "result" },
+    "usageEvent": { "typeField": "type", "type": "rate_limit_event", "path": "rate_limit_info", "kind": "claude-rate-limit" }
+  }
 }
 ```
 
-Only CLIs with an official way to relocate their whole state (login included) through an environment variable fit this model; aip never copies tokens around.
+OpenCode shows the multi-variable form: `"extraEnv": { "XDG_CONFIG_HOME": "{home}/.config", "XDG_DATA_HOME": "{home}/.local/share", ... }` with `"loginInteractive": true`. Gemini shows `"version": { "min": "0.25.0" }`, the first release that honors `GEMINI_CLI_HOME`.
+
+Only CLIs with an official way to relocate their whole state (login included) through environment variables fit this model; aip never copies tokens around. `Parse` rejects adapters that offer a full-access sandbox.
 
 ## Concurrency model
 
@@ -102,7 +138,10 @@ Only CLIs with an official way to relocate their whole state (login included) th
 
 - HTTP binds to loopback only, rejects foreign `Host` headers (DNS rebinding), requires a bearer token for `/api`, sets a strict CSP. The UI gets the token via the URL fragment, which never reaches server logs.
 - MCP and HTTP expose task execution only on existing profiles, with adapter-restricted sandboxes. Profile creation, removal and login are exposed to the local UI only (HTTP with token), never to MCP.
-- Account info is decoded locally (email, plan); tokens are never returned.
+- Account info is decoded locally (email, plan); tokens are never returned. Usage is read from the CLI's own logs/events, never by calling provider APIs with the profile's credentials.
+- No automatic account rotation: cooldowns refuse new tasks on the limited profile, retries stay on the same profile, `suggest_profile` ignores remaining quota, and MCP cannot override a cooldown.
+- Non-default profiles are refused when the installed CLI is older than `version.min` (it would silently use the normal home).
+- When the executable is a `.cmd`/`.bat` shim, arguments containing `cmd.exe` metacharacters are refused (the prompt always goes through stdin).
 - Login sessions only capture the CLI's console output (URL, device code); the CLI stores its own credentials in the profile home.
 - Integrations modify another tool's config only on explicit user action, after writing a timestamped backup next to it.
 - Token regeneration takes effect immediately for the running server; the UI keeps the new token.

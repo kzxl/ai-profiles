@@ -31,32 +31,95 @@ const defaultWaitSec = 600
 
 func init() {
 	Register(Tool{
-		Name:        "list_profiles",
-		Description: "List the user's account profiles per tool (login state, account email, plan, parallel limit). Use the profile name in run_task.",
-		Schema:      obj(map[string]any{"tool": str("Filter by tool, e.g. codex")}),
+		Name: "list_tools",
+		Description: "List supported CLIs: installed version, whether headless tasks work, sandboxes, reasoning efforts and model suggestions. " +
+			"Model lists are hints; any model the CLI accepts may be passed to run_task.",
+		Schema: obj(map[string]any{"tool": str("Only this tool")}),
+		Handler: func(ctx context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct{ Tool string }](raw)
+			if err != nil {
+				return nil, err
+			}
+			tools, err := svc.Tools(ctx, false)
+			if err != nil {
+				return nil, err
+			}
+			out := []map[string]any{}
+			for _, t := range tools {
+				if a.Tool != "" && t.Name != a.Tool {
+					continue
+				}
+				item := map[string]any{"tool": t.Name, "name": t.Label(), "installed": t.Installed,
+					"version": t.VersionInfo.Version, "headless": t.Exec != nil}
+				if t.VersionInfo.Min != "" {
+					item["minVersion"], item["meetsMinVersion"] = t.VersionInfo.Min, t.VersionInfo.MeetsMin
+				}
+				if t.Exec != nil {
+					item["sandboxes"], item["resume"] = t.Exec.Sandboxes, t.Exec.Resume != nil
+					if m, err := svc.Models(t.Name); err == nil {
+						item["models"], item["efforts"] = m.Models, m.Efforts
+					}
+				}
+				out = append(out, item)
+			}
+			return out, nil
+		},
+	})
+
+	Register(Tool{
+		Name: "list_profiles",
+		Description: "List the user's account profiles per tool: login state, account, tags, default model/effort, " +
+			"load (running/queued/freeSlots), last error with its kind, cooldown (retryAfterSec) and plan usage when the CLI records it. " +
+			"Use the profile name in run_task.",
+		Schema: obj(map[string]any{"tool": str("Filter by tool, e.g. codex")}),
 		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
 			a, err := decode[struct{ Tool string }](raw)
 			if err != nil {
 				return nil, err
 			}
-			return svc.Profiles(a.Tool)
+			return svc.ProfileStatuses(a.Tool)
+		},
+	})
+
+	Register(Tool{
+		Name: "suggest_profile",
+		Description: "Find profiles whose tags include all given tags (e.g. [\"frontend\"] or [\"review\",\"cheap\"]). " +
+			"Available profiles come first, then those with free slots. Unavailable ones are listed with the reason " +
+			"(not logged in, cooldown + retryAfterSec). Usage levels are not used for ranking; choose explicitly.",
+		Schema: obj(map[string]any{
+			"tags": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Required tags"},
+			"tool": str("Only this tool"),
+		}),
+		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct {
+				Tool string   `json:"tool"`
+				Tags []string `json:"tags"`
+			}](raw)
+			if err != nil {
+				return nil, err
+			}
+			return svc.SuggestProfiles(a.Tool, a.Tags)
 		},
 	})
 
 	Register(Tool{
 		Name: "run_task",
-		Description: "Run a headless coding-agent task (e.g. `codex exec`) as the given profile in cwd. " +
+		Description: "Run a headless coding-agent task as the given profile in cwd (codex exec, claude -p, grok -p, opencode run, gemini). " +
 			"Waits up to waitSec (default 600) and returns the task with lastMessage; if still running, poll get_task. " +
-			"Tasks per profile are limited by its maxParallel; extra tasks queue. " +
-			"Set resumeTask to an earlier task id to continue its conversation (same profile; cwd/sandbox inherited).",
+			"Tasks per profile are limited by its maxParallel; extra tasks queue. Model/effort default to the profile's defaults. " +
+			"Set resumeTask to an earlier task id to continue its conversation (same profile; cwd/sandbox inherited). " +
+			"Failed tasks carry errorKind (rate_limited, out_of_credits, auth, timeout, error) and retryAt. " +
+			"A profile in cooldown is refused with retryAfterSec: wait, or pick another profile only if the user's routing allows it.",
 		Schema: obj(map[string]any{
 			"profile":    str("Profile name from list_profiles ('default' = the tool's normal login)"),
 			"prompt":     str("Instructions for the agent"),
 			"cwd":        str("Absolute working directory (optional when resumeTask is set)"),
 			"resumeTask": str("Continue the session of this earlier task id"),
-			"tool":       str("Tool name (default codex)"),
-			"sandbox":    str("Sandbox mode, e.g. read-only (default) or workspace-write"),
-			"model":      str("Optional model override"),
+			"tool":       str("Tool name: codex (default), claude, grok, opencode, gemini"),
+			"sandbox":    str("read-only (default) or workspace-write"),
+			"model":      str("Optional model override (see list_tools)"),
+			"effort":     str("Optional reasoning effort, e.g. low | medium | high (see list_tools)"),
+			"retries":    num("Retry on the same profile after a short transient rate limit (0-3, default 0)"),
 			"timeoutSec": num("Kill the task after this many seconds (default 3600)"),
 			"waitSec":    num("Seconds to wait for completion before returning (0 = return immediately)"),
 		}, "prompt"),
@@ -69,6 +132,7 @@ func init() {
 				return nil, err
 			}
 			a.Request.Source = "mcp:" + ClientName(ctx)
+			a.Request.IgnoreCooldown = false
 			t, err := svc.StartTask(a.Request, false)
 			if err != nil {
 				return nil, err

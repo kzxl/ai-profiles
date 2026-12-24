@@ -17,14 +17,20 @@ import (
 
 const DefaultMaxParallel = 2
 
+// Profile is one isolated account home. A stored entry named "default" only
+// carries metadata (tags, defaults) for the tool's normal home; its Home is empty.
 type Profile struct {
-	Tool        string `json:"tool"`
-	Name        string `json:"name"`
-	Home        string `json:"home"`
-	Created     string `json:"created,omitempty"`
-	Note        string `json:"note,omitempty"`
-	MaxParallel int    `json:"maxParallel,omitempty"`
-	IsDefault   bool   `json:"-"`
+	Tool        string   `json:"tool"`
+	Name        string   `json:"name"`
+	Home        string   `json:"home,omitempty"`
+	Created     string   `json:"created,omitempty"`
+	Note        string   `json:"note,omitempty"`
+	MaxParallel int      `json:"maxParallel,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	// DefaultModel/DefaultEffort apply when a task does not choose one.
+	DefaultModel  string `json:"defaultModel,omitempty"`
+	DefaultEffort string `json:"defaultEffort,omitempty"`
+	IsDefault     bool   `json:"-"`
 }
 
 // Parallel is how many headless tasks may run at once on this profile.

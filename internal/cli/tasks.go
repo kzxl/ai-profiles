@@ -11,7 +11,7 @@ import (
 
 func init() {
 	g := "Tasks (for agents/orchestrators)"
-	Register(&Command{Name: "exec", Group: g, Args: "<tool> <name> [--cwd dir] [--sandbox s] [--model m] [--timeout sec] [prompt...|-]",
+	Register(&Command{Name: "exec", Group: g, Args: "<tool> <name> [--cwd dir] [--sandbox s] [--model m] [--effort e] [--retries n] [--timeout sec] [--ignore-cooldown] [prompt...|-]",
 		Summary: "run one headless task, print the result as JSON", Run: cmdExec})
 	Register(&Command{Name: "tasks", Group: g, Args: "[--profile p] [--status s] [--limit n] [--json]", Summary: "recent tasks", Run: cmdTasks})
 	Register(&Command{Name: "task", Group: g, Args: "<id> [--events n]", Summary: "task details as JSON", Run: cmdTask})
@@ -51,7 +51,10 @@ func cmdExec(env *Env, args []string) error {
 	cwd := fs.String("cwd", ".", "")
 	sandbox := fs.String("sandbox", "", "")
 	model := fs.String("model", "", "")
+	effort := fs.String("effort", "", "")
+	retries := fs.Int("retries", 0, "")
 	timeout := fs.Int("timeout", 0, "")
+	ignore := fs.Bool("ignore-cooldown", false, "")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -64,13 +67,16 @@ func cmdExec(env *Env, args []string) error {
 		return err
 	}
 	return env.finishTask(env.Svc.StartTask(task.Request{Tool: pos[0], Profile: pos[1], Prompt: prompt, Cwd: *cwd,
-		Sandbox: *sandbox, Model: *model, TimeoutSec: *timeout, Source: "cli"}, true))
+		Sandbox: *sandbox, Model: *model, Effort: *effort, Retries: *retries, IgnoreCooldown: *ignore,
+		TimeoutSec: *timeout, Source: "cli"}, true))
 }
 
 func cmdResume(env *Env, args []string) error {
 	fs := flag.NewFlagSet("resume", flag.ContinueOnError)
 	model := fs.String("model", "", "")
+	effort := fs.String("effort", "", "")
 	timeout := fs.Int("timeout", 0, "")
+	ignore := fs.Bool("ignore-cooldown", false, "")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -82,8 +88,8 @@ func cmdResume(env *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return env.finishTask(env.Svc.StartTask(task.Request{ResumeTask: pos[0], Prompt: prompt, Model: *model,
-		TimeoutSec: *timeout, Source: "cli"}, true))
+	return env.finishTask(env.Svc.StartTask(task.Request{ResumeTask: pos[0], Prompt: prompt, Model: *model, Effort: *effort,
+		IgnoreCooldown: *ignore, TimeoutSec: *timeout, Source: "cli"}, true))
 }
 
 func cmdRerun(env *Env, args []string) error {

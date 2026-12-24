@@ -185,3 +185,24 @@ export async function loadProfiles() {
   return store.profiles;
 }
 export const execTools = () => store.tools.filter((x) => x.exec);
+export const toolInfo = (name) => store.tools.find((x) => x.name === name);
+export const kindLabel = (k) => (k ? t('kind.' + k) : '');
+
+// usageHtml renders plan usage windows (percent bars with reset time), limit reason and credits.
+export function usageHtml(u) {
+  if (!u) return '';
+  const bars = (u.windows || []).map((w) => {
+    const pct = Math.max(0, Math.min(100, Math.round(w.usedPercent || 0)));
+    const cls = w.status === 'rejected' || pct >= 100 ? 'fail' : pct >= 80 ? 'warn' : 'ok';
+    const reset = w.resetsAt && w.status !== 'reset' ? t('pr.resets', { t: fmtTime(w.resetsAt) }) : '';
+    return `<div class="usage-row" title="${esc(reset)}"><span class="usage-name">${esc(w.name)}</span>
+      <div class="bar ${cls}" role="meter" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}" aria-label="${esc(w.name)}"><span style="width:${pct}%"></span></div>
+      <span class="usage-num">${pct}%</span></div>`;
+  }).join('');
+  const extra = [
+    u.limited && u.reason ? `<span class="s-failed">${esc(t('pr.limited', { r: u.reason }))}</span>` : '',
+    u.credits ? `<span class="muted">${esc(t('pr.credits', { c: u.credits }))}</span>` : '',
+    u.updated ? `<span class="muted">${esc(t('pr.usageAt', { ago: fmtAgo(u.updated) }))}</span>` : '',
+  ].filter(Boolean).join(' · ');
+  return `<div class="usage">${bars}${extra ? `<div class="small">${extra}</div>` : ''}</div>`;
+}

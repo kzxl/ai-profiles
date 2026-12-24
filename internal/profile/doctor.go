@@ -12,6 +12,7 @@ import (
 	"aip/internal/adapter"
 	"aip/internal/initcfg"
 	"aip/internal/platform"
+	"aip/internal/toolver"
 )
 
 type Check struct {
@@ -95,6 +96,13 @@ func init() {
 
 func id(p Profile) string { return p.Tool + "/" + p.Name }
 
+func orUnknown(v string) string {
+	if v == "" {
+		return "the installed version (unknown)"
+	}
+	return v
+}
+
 func chk(status, check, detail string) Check {
 	return Check{Status: status, Check: check, Detail: detail}
 }
@@ -146,7 +154,7 @@ func checkNeverShare(a *adapter.Adapter, p Profile) []Check {
 
 // Doctor runs global checks (executables, isolation) plus registered checkers.
 func (m *Manager) Doctor() ([]Check, error) {
-	stored, err := readStore()
+	stored, err := m.Stored()
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +172,20 @@ func (m *Manager) Doctor() ([]Check, error) {
 			}
 		}
 		if exe, err := exec.LookPath(a.Executable); err == nil {
-			out = append(out, chk("OK", a.Name+" executable", exe))
+			v := toolver.Detect(a)
+			detail := exe
+			if v.Version != "" {
+				detail = v.Version + " · " + exe
+			}
+			out = append(out, chk("OK", a.Name+" executable", detail))
+			if v.Min != "" && !v.MeetsMin {
+				status := "WARN"
+				if len(profiles) > 0 {
+					status = "FAIL"
+				}
+				out = append(out, chk(status, a.Name+" version", fmt.Sprintf("%s is older than %s, the first version that honours %s; profiles would use the normal home. Update %s.",
+					orUnknown(v.Version), v.Min, a.HomeEnvVar, a.Executable)))
+			}
 		} else if len(profiles) > 0 {
 			out = append(out, chk("FAIL", a.Name+" executable", a.Executable+" not on PATH"))
 		} else {

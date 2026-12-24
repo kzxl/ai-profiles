@@ -45,10 +45,20 @@ func Setup(t *testing.T) Fake {
 		"set /p PROMPT=\r\n" +
 		"if \"%PROMPT%\"==\"fail\" (echo boom 1>&2 & exit /b 3)\r\n" +
 		"if \"%PROMPT%\"==\"slow\" ping -n 30 127.0.0.1 >nul\r\n" +
+		"if \"%PROMPT%\"==\"limit\" goto limit\r\n" +
+		"if \"%PROMPT%\"==\"flaky\" if not exist \"%FAKE_HOME%\\flaky.flag\" goto flaky\r\n" +
 		"echo {\"type\":\"thread.started\",\"thread_id\":\"sess-1\"}\r\n" +
-		"echo {\"type\":\"started\",\"sandbox\":\"%3\"}\r\n" +
+		"echo {\"type\":\"started\",\"sandbox\":\"%3\",\"effort\":\"%4\"}\r\n" +
+		"if \"%PROMPT%\"==\"nooutput\" (echo {\"type\":\"result\",\"result\":\"from-event\"} & exit /b 0)\r\n" +
 		"echo done:%PROMPT%:%FAKE_HOME%> \"%2\"\r\n" +
 		"exit /b 0\r\n" +
+		":limit\r\n" +
+		"echo {\"type\":\"error\",\"message\":\"You have hit your usage limit. Try again in 2 hours 5 minutes.\"}\r\n" +
+		"exit /b 1\r\n" +
+		":flaky\r\n" +
+		"echo x> \"%FAKE_HOME%\\flaky.flag\"\r\n" +
+		"echo {\"type\":\"error\",\"message\":\"429 Too Many Requests, retry after 1\"}\r\n" +
+		"exit /b 1\r\n" +
 		":resume\r\n" +
 		"set /p PROMPT=\r\n" +
 		"echo resumed:%3:%PROMPT%> \"%2\"\r\n" +
@@ -65,10 +75,13 @@ func Setup(t *testing.T) Fake {
 		"neverShare":   []string{"auth.json"},
 		"accountInfo":  map[string]string{"kind": "json-path", "file": "account.json", "emailPath": "user.email", "planPath": "user.plan"},
 		"exec": map[string]any{
-			"args": []string{"exec", "{output}"}, "sandboxArgs": []string{"{sandbox}"},
+			"args": []string{"exec", "{output}"}, "sandboxArgs": []string{"{sandbox}"}, "effortArgs": []string{"{effort}"},
 			"resume":       map[string]any{"args": []string{"resume", "{output}", "{session}"}},
 			"sessionEvent": map[string]string{"typeField": "type", "type": "thread.started", "path": "thread_id"},
+			"errorEvents":  map[string]any{"typeField": "type", "types": []string{"error"}, "messagePaths": []string{"message"}},
+			"lastMessage":  map[string]any{"typeField": "type", "types": []string{"result"}, "path": "result"},
 			"sandboxes":    []string{"read-only", "workspace-write"},
+			"efforts":      []string{"low", "high"},
 		},
 	}
 	data, _ := json.MarshalIndent(adapter, "", "  ")

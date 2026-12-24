@@ -44,10 +44,15 @@ type Request struct {
 	Cwd        string `json:"cwd"`
 	Sandbox    string `json:"sandbox,omitempty"`
 	Model      string `json:"model,omitempty"`
+	Effort     string `json:"effort,omitempty"`
 	TimeoutSec int    `json:"timeoutSec,omitempty"`
 	Source     string `json:"source,omitempty"` // cli | mcp | http
 	// ResumeTask continues the session of an earlier task (same profile).
 	ResumeTask string `json:"resumeTask,omitempty"`
+	// Retries re-runs on the same profile after a short, transient rate limit (0-3).
+	Retries int `json:"retries,omitempty"`
+	// IgnoreCooldown runs even though the profile recently hit a limit (user decision).
+	IgnoreCooldown bool `json:"ignoreCooldown,omitempty"`
 }
 
 type Task struct {
@@ -57,10 +62,16 @@ type Task struct {
 	Cwd           string     `json:"cwd"`
 	Sandbox       string     `json:"sandbox,omitempty"`
 	Model         string     `json:"model,omitempty"`
+	Effort        string     `json:"effort,omitempty"`
+	Format        string     `json:"format,omitempty"` // event stream dialect, see adapter eventFormat
 	Source        string     `json:"source,omitempty"`
 	Status        Status     `json:"status"`
 	ExitCode      *int       `json:"exitCode,omitempty"`
 	Error         string     `json:"error,omitempty"`
+	ErrorKind     string     `json:"errorKind,omitempty"`
+	RetryAt       *time.Time `json:"retryAt,omitempty"`
+	Attempts      int        `json:"attempts,omitempty"`
+	Retries       int        `json:"retries,omitempty"`
 	PromptPreview string     `json:"promptPreview"`
 	Created       time.Time  `json:"created"`
 	Started       *time.Time `json:"started,omitempty"`
@@ -99,10 +110,10 @@ func preview(s string) string {
 	return s
 }
 
-func create(req Request) (Task, error) {
-	t := Task{ID: newID(), Tool: req.Tool, Profile: req.Profile, Cwd: req.Cwd, Sandbox: req.Sandbox,
-		Model: req.Model, Source: req.Source, Status: Queued, PromptPreview: preview(req.Prompt),
-		Created: time.Now(), RunnerPID: os.Getpid(), TimeoutSec: req.TimeoutSec, ResumeOf: req.ResumeTask}
+func create(req Request, format string) (Task, error) {
+	t := Task{ID: newID(), Tool: req.Tool, Profile: req.Profile, Cwd: req.Cwd, Sandbox: req.Sandbox, Format: format,
+		Model: req.Model, Effort: req.Effort, Source: req.Source, Status: Queued, PromptPreview: preview(req.Prompt),
+		Created: time.Now(), RunnerPID: os.Getpid(), TimeoutSec: req.TimeoutSec, ResumeOf: req.ResumeTask, Retries: req.Retries}
 	if err := os.MkdirAll(Dir(t.ID), 0o700); err != nil {
 		return t, err
 	}

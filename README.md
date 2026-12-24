@@ -2,13 +2,23 @@
 
 Keep several of **your own, legitimately purchased** AI CLI accounts logged in on one machine, run them side by side, and let agent orchestrators run headless tasks on a chosen account.
 
-Each profile gets its own isolated home for the CLI, selected through the CLI's official home variable (Codex: `CODEX_HOME`) and set only for the child process. One `aip.exe` provides:
+Each profile gets its own isolated home for the CLI, selected through the CLI's official home variables and set only for the child process. One `aip.exe` provides:
 
 - **CLI**: manage profiles, run the CLI as a profile, run headless tasks (`aip exec`)
 - **Web UI + HTTP API**: `aip serve` (loopback only, token protected)
 - **MCP server**: `aip mcp` for Cursor, Claude Code, Codex or any MCP client
 
-Supported today: **Codex CLI**. Other CLIs are added with a JSON adapter file, no code (see [ARCHITECTURE.md](ARCHITECTURE.md)).
+Built-in adapters (other CLIs are added with a JSON adapter file, no code; see [ARCHITECTURE.md](ARCHITECTURE.md)):
+
+| CLI | Isolation | Headless tasks | Notes |
+|---|---|---|---|
+| OpenAI Codex | `CODEX_HOME` | `codex exec --json`, resume, effort | usage windows and credits read from session logs |
+| Claude Code | `CLAUDE_CONFIG_DIR` | `claude -p --output-format stream-json`, resume, effort | 5-hour / 7-day usage from `rate_limit_event` |
+| Grok | `GROK_HOME` | `grok -p --output-format stream-json`, resume, effort | device login supported |
+| OpenCode | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `opencode run --format json`, resume, variant | login is interactive (opens a console window) |
+| Gemini CLI | `GEMINI_CLI_HOME` | `gemini -o stream-json`, resume | profiles need Gemini CLI >= 0.25.0; login is interactive |
+
+aip checks each CLI's installed version (`--version`, cached by executable) and refuses to create or run non-default profiles when the installed version is older than the adapter's minimum, because older versions would ignore the home variable and use your normal account. `aip tools --latest` (or "Check for updates" in the UI) compares with the latest npm release.
 
 ## Intended use and provider terms
 
@@ -30,14 +40,18 @@ go test ./...
 ## Profiles
 
 ```powershell
-aip tools                          # supported CLIs, installed, headless support
+aip tools [--latest] [--refresh]   # supported CLIs, installed version, min version, headless support
 aip add codex work                 # create profile, then run `codex login` inside it
+aip add claude work --tags frontend,review --model sonnet --effort high
 aip add codex client --device-auth
 aip add codex api --no-login       # then: aip run codex api login --with-api-key
-aip list                           # login state, account email, plan, parallel limit
+aip list                           # login, account, plan, load, tags, default model, cooldown, usage
 aip run codex work                 # interactive codex as "work"; extra args pass through
 aip run codex default              # your normal ~/.codex, never modified
-aip set codex work --max-parallel 3 --note "client A"
+aip set codex work --max-parallel 3 --note "client A" --tags backend
+aip set claude default --tags personal   # metadata for the default profile; its home is untouched
+aip suggest --tags review          # matching profiles, available ones first (information only)
+aip cooldown clear claude work     # forget a recorded limit/login cooldown
 aip shim codex work                # %USERPROFILE%\.ai-profiles\bin\codex-work.cmd (+ user PATH)
 aip wt                             # Windows Terminal tab per profile
 aip doctor                         # install, isolation, config, links
@@ -54,10 +68,10 @@ aip autostart on                   # start the background server at Windows logi
 
 Live updates (server-sent events), Vietnamese/English, light/dark theme, responsive layout, keyboard shortcuts (`g o/p/r/t/d/c/s`, `/`, `?`, Ctrl+Enter).
 
-- **Overview**: running/queued, 24h success and failures, load per profile, last error, connected orchestrators, tasks per source.
-- **Profiles**: one card per account with login state, health from Doctor, parallel limit and last error. Login runs in the background and shows the sign-in URL or device code in the page. Remove asks whether to keep the folder; deleting requires typing the name.
-- **Run task**: recent folders, prompt templates (stored in the browser), Ctrl+Enter. "Continue" resumes a task's Codex session on the same profile.
-- **Tasks**: filters (status, profile, source), search, pagination, durations; detail with the final message as Markdown, a timeline of agent messages, commands with exit codes, file changes and token usage, the prompt and raw events. Run again, continue, edit & run, cancel, clean up old tasks.
+- **Overview**: running/queued, 24h success and failures, load per profile, cooldowns, last error, connected orchestrators, tasks per source, installed CLI versions with "Check for updates".
+- **Profiles**: one card per account with login state, health from Doctor, tags, default model/effort, cooldown (with Clear), plan usage bars and reset times, parallel limit and last error. Edit (✎) works for the default profile too (metadata only). Login runs in the background and shows the sign-in URL or device code in the page; CLIs with interactive-only login open a console window. Remove asks whether to keep the folder; deleting requires typing the name.
+- **Run task**: model and effort suggestions (from the tool's model cache), retries, "run anyway" for a profile in cooldown, recent folders, prompt templates (stored in the browser), Ctrl+Enter. "Continue" resumes a task's session on the same profile.
+- **Tasks**: filters (status, profile, source), search, pagination, durations; detail with the final message as Markdown, error kind and retry time, a timeline per CLI format (Codex, Claude/Grok, OpenCode, Gemini: messages, thinking, tools, commands, file changes, rate-limit notices, retries, token usage), the prompt and raw events. Run again, continue, edit & run, cancel, clean up old tasks.
 - **Doctor**: checks with one-click fixes (relink shared assets, rewrite required settings).
 - **Connect agents**: one-click MCP setup for Cursor (`~/.cursor/mcp.json`), Codex (`~/.codex/config.toml`) and Claude Code (`claude mcp add`); each file is backed up first and only changed when you click. MCP self-test, connected clients, manual snippets.
 - **Settings**: default sandbox and timeout, listen address, autostart, regenerate token, stop server.
@@ -66,15 +80,23 @@ Windows has no tray icon; use `--background` + autostart, and stop from Settings
 
 ## Agents and orchestrators
 
-Headless tasks run `codex exec --json` in the chosen profile. Every task is recorded under `%USERPROFILE%\.ai-profiles\tasks\<id>\` (prompt, JSON events, stderr, final message), so the CLI, MCP and the Web UI all see the same history and can cancel any task. Each profile allows `maxParallel` concurrent tasks (default 2) across all processes; extra tasks queue. Allowed sandboxes come from the adapter (Codex: `read-only` by default, or `workspace-write`; never full access).
+Headless tasks run the CLI's non-interactive mode (see the table above) in the chosen profile. Every task is recorded under `%USERPROFILE%\.ai-profiles\tasks\<id>\` (prompt, JSON events, stderr, final message), so the CLI, MCP and the Web UI all see the same history and can cancel any task. Each profile allows `maxParallel` concurrent tasks (default 2) across all processes; extra tasks queue. Allowed sandboxes come from the adapter: `read-only` (default) or `workspace-write`, mapped to each CLI's own permission mode; never full access.
 
-**MCP** (tools: `list_profiles`, `run_task`, `get_task`, `list_tasks`, `cancel_task`):
+**Routing.** aip gives orchestrators the information to pick a profile; it never picks or switches accounts by itself.
+
+- Profiles carry `tags` (for example `frontend`, `review`, `cheap`). `list_profiles` returns per profile: running, queued, free slots, 24h results, last error and its kind, cooldown, plan usage, and `available` with an `unavailableReason`.
+- `suggest_profile` filters by tool and tags and orders by availability and free slots. It does not rank by remaining quota.
+- Each profile can have a `defaultModel` and `defaultEffort`, used when a task doesn't set them. `list_tools` returns supported sandboxes, efforts and the models found in the tool's model cache.
+
+**Usage limits.** Failures are classified as `rate_limited`, `out_of_credits`, `auth`, `timeout`, `canceled` or `error`, with a `retryAt` parsed from the CLI's message when present. A limit puts that profile in cooldown (until the reported reset, otherwise 15 minutes for rate limits, 1 hour for credits; login errors until the next success). New tasks on a cooling profile are refused with `retryAfterSec`; the orchestrator waits or explicitly chooses another profile. The CLI and UI can override (`--ignore-cooldown`), MCP cannot. `retries` (0-3) re-runs on the **same** profile only after a short rate limit (2 minutes or less).
+
+**MCP** (tools: `list_tools`, `list_profiles`, `suggest_profile`, `run_task`, `get_task`, `list_tasks`, `cancel_task`):
 
 ```json
 { "mcpServers": { "aip": { "command": "C:\\path\\to\\aip.exe", "args": ["mcp"] } } }
 ```
 
-`run_task` waits up to `waitSec` (default 600) and returns the task with `lastMessage`; longer tasks keep running and can be polled with `get_task`. Pass `resumeTask` to continue an earlier task's session (same profile). Tasks are tagged with the client name (`mcp:cursor`, `mcp:claude-code`, ...).
+`run_task` waits up to `waitSec` (default 600) and returns the task with `lastMessage`; longer tasks keep running and can be polled with `get_task`. Optional `model`, `effort`, `sandbox`, `retries`. Pass `resumeTask` to continue an earlier task's session (same profile). Tasks are tagged with the client name (`mcp:cursor`, `mcp:claude-code`, ...).
 
 Register with one command: `aip connect` (status), `aip connect install cursor|codex|claude`, `aip connect test`.
 
@@ -85,12 +107,13 @@ curl -X POST http://127.0.0.1:7878/api/tasks -H "Authorization: Bearer $TOKEN" \
   -d '{"tool":"codex","profile":"work","cwd":"E:/repo","prompt":"Summarize this repo","wait":true}'
 ```
 
-Endpoints: `GET /api/profiles`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/stats`, plus the management routes used by the UI.
+Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/stats`, plus the management routes used by the UI.
 
 **CLI**:
 
 ```powershell
 aip exec codex work --cwd E:\repo "Summarize this repo"     # prints the task as JSON, exit 1 on failure
+aip exec claude work --model sonnet --effort high --retries 2 --cwd . "Review the diff"
 Get-Content prompt.md | aip exec codex work --cwd . -       # prompt from stdin
 aip resume <id> "Now add tests"                               # continue the same session
 aip rerun <id>; aip tasks; aip task <id> --events 50; aip cancel <id>
@@ -105,6 +128,7 @@ aip prune --days 30                                            # delete old fini
 - `profiles\<tool>\<name>\`: profile homes
 - `adapters\*.json`: user adapters (override built-ins by name)
 - `tasks\<id>\`: task records
+- `state\`: per-profile cooldown and last plan usage; `versions.json` (CLI version cache)
 - `locks\`: cross-process locks (profile store, parallel slots)
 - `bin\`: generated shims
 - `token`: HTTP API token
@@ -112,4 +136,6 @@ aip prune --days 30                                            # delete old fini
 - `serve.json`, `serve.log`: the running server (pid, address) and its output
 - `clients\`: connected MCP clients (removed when they exit)
 
-Shared between profiles (linked from the default home): adapter `sharedAssets`, for Codex `AGENTS.md` and `skills`. Never shared: credentials, sessions, history, SQLite state, `config.toml`. New Codex profiles get `cli_auth_credentials_store = "file"` because the OS keyring entry is not scoped by `CODEX_HOME`.
+Shared between profiles (linked from the default home): adapter `sharedAssets`, for example Codex `AGENTS.md` and `skills`, Claude `CLAUDE.md`, `skills`, `agents`, `commands`. Never shared: credentials, sessions, history, settings and state files. New Codex profiles get `cli_auth_credentials_store = "file"` because the OS keyring entry is not scoped by `CODEX_HOME`.
+
+Isolation covers each CLI's config, login and history only. The agents still run as your Windows user and can read and write any file that user can; use the `read-only` sandbox, or a separate Windows user / WSL / VM, when that matters.

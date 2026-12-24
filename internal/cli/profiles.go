@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"aip/internal/app"
 	"aip/internal/platform"
@@ -11,12 +13,14 @@ import (
 )
 
 func init() {
-	Register(&Command{Name: "tools", Group: "Profiles", Args: "[--json]", Summary: "supported CLIs", Run: cmdTools})
-	Register(&Command{Name: "list", Group: "Profiles", Args: "[tool] [--json]", Summary: "profiles with login state and account", Run: cmdList})
-	Register(&Command{Name: "add", Group: "Profiles", Args: "<tool> <name> [--note s] [--max-parallel n] [--device-auth] [--no-login]", Summary: "create a profile, then log in", Run: cmdAdd})
+	Register(&Command{Name: "tools", Group: "Profiles", Args: "[--latest] [--refresh] [--json]", Summary: "supported CLIs and installed versions (--latest asks npm)", Run: cmdTools})
+	Register(&Command{Name: "list", Group: "Profiles", Args: "[tool] [--json]", Summary: "profiles with login, tags, load, cooldown and usage", Run: cmdList})
+	Register(&Command{Name: "add", Group: "Profiles", Args: "<tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n] [--device-auth] [--no-login]", Summary: "create a profile, then log in", Run: cmdAdd})
 	Register(&Command{Name: "login", Group: "Profiles", Args: "<tool> <name> [--device-auth]", Summary: "run the CLI's login inside the profile", Run: cmdLogin})
 	Register(&Command{Name: "run", Group: "Profiles", Args: "<tool> <name> [args...]", Summary: "run the CLI as the profile ('default' = its normal home)", Run: cmdRun})
-	Register(&Command{Name: "set", Group: "Profiles", Args: "<tool> <name> [--note s] [--max-parallel n]", Summary: "update profile settings", Run: cmdSet})
+	Register(&Command{Name: "set", Group: "Profiles", Args: "<tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n]", Summary: "update profile settings (also for 'default')", Run: cmdSet})
+	Register(&Command{Name: "suggest", Group: "Profiles", Args: "[--tool t] [--tags a,b] [--json]", Summary: "profiles matching tags, available first", Run: cmdSuggest})
+	Register(&Command{Name: "cooldown", Group: "Profiles", Args: "clear <tool> <name>", Summary: "forget a limit/login cooldown", Run: cmdCooldown})
 	Register(&Command{Name: "remove", Group: "Profiles", Args: "<tool> <name> [--purge] [--force]", Summary: "unregister; --purge also deletes the folder", Run: cmdRemove})
 	Register(&Command{Name: "doctor", Group: "Profiles", Args: "[--json]", Summary: "check install, isolation and config", Run: cmdDoctor})
 	Register(&Command{Name: "shim", Group: "Other", Args: "<tool> <name> [--bin dir] [--no-path]", Summary: "create <tool>-<name>.cmd launcher", Run: cmdShim})
@@ -30,10 +34,23 @@ func init() {
 func cmdTools(env *Env, args []string) error {
 	fs := flag.NewFlagSet("tools", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
+	latest := fs.Bool("latest", false, "")
+	refresh := fs.Bool("refresh", false, "")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
-	tools, err := env.Svc.Tools()
+	if *refresh {
+		list, err := env.Svc.Tools(context.Background(), false)
+		if err != nil {
+			return err
+		}
+		for _, t := range list {
+			if t.Installed {
+				_, _ = env.Svc.RefreshToolVersion(t.Name)
+			}
+		}
+	}
+	tools, err := env.Svc.Tools(context.Background(), *latest)
 	if err != nil || *asJSON {
 		if err == nil {
 			err = printJSON(env.Stdout, tools)
@@ -42,9 +59,85 @@ func cmdTools(env *Env, args []string) error {
 	}
 	var rows [][]string
 	for _, t := range tools {
-		rows = append(rows, []string{t.Name, t.Executable, t.HomeEnvVar, t.DefaultHome, strconv.FormatBool(t.Installed), strconv.FormatBool(t.Exec != nil)})
+		v := t.VersionInfo
+		version := dash(v.Version)
+		if !t.Installed {
+			version = "not installed"
+		}
+		if v.Min != "" && t.Installed && !v.MeetsMin {
+			version += " (needs >= " + v.Min + ")"
+		}
+		latestCol := dash(v.Latest)
+		if v.UpdateAvailable {
+			latestCol += " (update)"
+		}
+		home := t.HomeEnvVar
+		if home == "" {
+			home = "XDG_*"
+		}
+		row := []string{t.Name, version}
+		if *latest {
+			row = append(row, latestCol)
+		}
+		rows = append(rows, append(row, home, strconv.FormatBool(t.Exec != nil), dash(v.Path)))
 	}
-	table(env.Stdout, "TOOL\tEXECUTABLE\tHOME VAR\tDEFAULT HOME\tINSTALLED\tHEADLESS", rows)
+	header := "TOOL\tVERSION\t"
+	if *latest {
+		header += "LATEST\t"
+	}
+	table(env.Stdout, header+"HOME VAR\tHEADLESS\tPATH", rows)
+	return nil
+}
+
+func dash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}
+
+func splitTags(s string) []string {
+	if strings.TrimSpace(s) == "" {
+		return []string{}
+	}
+	return strings.Split(s, ",")
+}
+
+func cmdSuggest(env *Env, args []string) error {
+	fs := flag.NewFlagSet("suggest", flag.ContinueOnError)
+	tool := fs.String("tool", "", "")
+	tags := fs.String("tags", "", "")
+	asJSON := fs.Bool("json", false, "")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	list, err := env.Svc.SuggestProfiles(*tool, splitTags(*tags))
+	if err != nil || *asJSON {
+		if err == nil {
+			err = printJSON(env.Stdout, list)
+		}
+		return err
+	}
+	var rows [][]string
+	for _, s := range list {
+		state := "available"
+		if !s.Available {
+			state = s.Reason
+		}
+		rows = append(rows, []string{s.Tool + "/" + s.Profile, state, strconv.Itoa(s.FreeSlots), strings.Join(s.Tags, ","), dash(s.DefaultModel), s.Account})
+	}
+	table(env.Stdout, "PROFILE\tSTATE\tFREE\tTAGS\tMODEL\tACCOUNT", rows)
+	return nil
+}
+
+func cmdCooldown(env *Env, args []string) error {
+	if len(args) != 3 || args[0] != "clear" {
+		return fmt.Errorf("usage: aip cooldown clear <tool> <name>")
+	}
+	if err := env.Svc.ClearCooldown(args[1], args[2]); err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "Cleared the cooldown of %s/%s\n", args[1], args[2])
 	return nil
 }
 
@@ -59,7 +152,7 @@ func cmdList(env *Env, args []string) error {
 	if len(pos) > 0 {
 		tool = pos[0]
 	}
-	views, err := env.Svc.Profiles(tool)
+	views, err := env.Svc.ProfileStatuses(tool)
 	if err != nil || *asJSON {
 		if err == nil {
 			err = printJSON(env.Stdout, views)
@@ -68,10 +161,33 @@ func cmdList(env *Env, args []string) error {
 	}
 	var rows [][]string
 	for _, v := range views {
-		rows = append(rows, []string{v.Tool, v.Name, strconv.FormatBool(v.Account.LoggedIn), v.Account.Account,
-			v.Account.Plan, strconv.Itoa(v.MaxParallel), v.Note, v.Home})
+		state := "ready"
+		if !v.Available {
+			state = v.Unavailable
+		}
+		if v.RetryAfterSec > 0 {
+			state += fmt.Sprintf(" (%ds)", v.RetryAfterSec)
+		}
+		usage := "-"
+		if v.Usage != nil {
+			var parts []string
+			for _, w := range v.Usage.Windows {
+				parts = append(parts, fmt.Sprintf("%s %.0f%%", w.Name, w.UsedPercent))
+			}
+			if v.Usage.Limited && v.Usage.Reason != "" {
+				parts = append(parts, "limited: "+v.Usage.Reason)
+			}
+			if v.Usage.Credits != "" {
+				parts = append(parts, "credits: "+v.Usage.Credits)
+			}
+			if len(parts) > 0 {
+				usage = strings.Join(parts, ", ")
+			}
+		}
+		rows = append(rows, []string{v.Tool, v.Name, state, v.Account.Account, v.Account.Plan,
+			fmt.Sprintf("%d/%d", v.Running, v.MaxParallel), strings.Join(v.Tags, ","), dash(v.DefaultModel), usage})
 	}
-	table(env.Stdout, "TOOL\tNAME\tLOGGED IN\tACCOUNT\tPLAN\tPARALLEL\tNOTE\tHOME", rows)
+	table(env.Stdout, "TOOL\tNAME\tSTATE\tACCOUNT\tPLAN\tRUNNING\tTAGS\tMODEL\tUSAGE", rows)
 	return nil
 }
 
@@ -79,6 +195,9 @@ func cmdAdd(env *Env, args []string) error {
 	fs := flag.NewFlagSet("add", flag.ContinueOnError)
 	note := fs.String("note", "", "")
 	maxPar := fs.Int("max-parallel", 0, "")
+	tags := fs.String("tags", "", "")
+	model := fs.String("model", "", "")
+	effort := fs.String("effort", "", "")
 	device := fs.Bool("device-auth", false, "")
 	noLogin := fs.Bool("no-login", false, "")
 	pos, err := parse(fs, args)
@@ -88,7 +207,8 @@ func cmdAdd(env *Env, args []string) error {
 	if err := need(pos, 2, "add <tool> <name>"); err != nil {
 		return err
 	}
-	p, err := env.Svc.AddProfile(pos[0], pos[1], profile.AddOptions{Note: *note, MaxParallel: *maxPar})
+	p, err := env.Svc.AddProfile(pos[0], pos[1], profile.AddOptions{Note: *note, MaxParallel: *maxPar,
+		Tags: splitTags(*tags), DefaultModel: *model, DefaultEffort: *effort})
 	if err != nil {
 		return err
 	}
@@ -145,11 +265,14 @@ func cmdSet(env *Env, args []string) error {
 		opt.MaxParallel = &n
 		return err
 	})
+	fs.Func("tags", "", func(s string) error { t := splitTags(s); opt.Tags = &t; return nil })
+	fs.Func("model", "", func(s string) error { opt.DefaultModel = &s; return nil })
+	fs.Func("effort", "", func(s string) error { opt.DefaultEffort = &s; return nil })
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	if err := need(pos, 2, "set <tool> <name> [--note s] [--max-parallel n]"); err != nil {
+	if err := need(pos, 2, "set <tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n]"); err != nil {
 		return err
 	}
 	return env.Svc.UpdateProfile(pos[0], pos[1], opt)

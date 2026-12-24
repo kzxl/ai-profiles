@@ -1,0 +1,46 @@
+{
+  "name": "opencode",
+  "displayName": "OpenCode",
+  "executable": "opencode",
+  "defaultHome": "~",
+  "extraEnv": {
+    "XDG_CONFIG_HOME": "{home}/.config",
+    "XDG_DATA_HOME": "{home}/.local/share",
+    "XDG_STATE_HOME": "{home}/.local/state",
+    "XDG_CACHE_HOME": "{home}/.cache"
+  },
+  "loginArgs": ["auth", "login"],
+  "deviceAuthArgs": [],
+  "loginInteractive": true,
+  "initConfig": [],
+  "sharedAssets": [".config/opencode/AGENTS.md", ".config/opencode/agent", ".config/opencode/command"],
+  "neverShare": [".local/share/opencode/auth.json", ".local/share/opencode/opencode.db", ".config/opencode/opencode.json"],
+  "accountInfo": { "kind": "json-keys", "file": ".local/share/opencode/auth.json" },
+  "version": { "args": ["--version"], "npmPackage": "opencode-ai" },
+  "exec": {
+    "args": ["run", "--format", "json"],
+    "sandboxModeArgs": {
+      "read-only": ["--agent", "plan"],
+      "workspace-write": ["--agent", "build"]
+    },
+    "modelArgs": ["-m", "{model}"],
+    "effortArgs": ["--variant", "{effort}"],
+    "promptArgs": [],
+    "resume": {
+      "args": ["run", "--format", "json", "-s", "{session}"],
+      "sandboxModeArgs": {
+        "read-only": ["--agent", "plan"],
+        "workspace-write": ["--agent", "build"]
+      },
+      "modelArgs": ["-m", "{model}"],
+      "effortArgs": ["--variant", "{effort}"],
+      "promptArgs": []
+    },
+    "sandboxes": ["read-only", "workspace-write"],
+    "defaultSandbox": "read-only",
+    "eventFormat": "opencode",
+    "sessionEvent": { "typeField": "type", "type": "", "path": "sessionID" },
+    "errorEvents": { "typeField": "type", "types": ["error"], "messagePaths": ["error.data.message", "error.message", "error.name", "message"] },
+    "lastMessage": { "typeField": "type", "types": ["text"], "path": "part.text", "join": true }
+  }
+}

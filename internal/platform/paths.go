@@ -23,6 +23,7 @@ func TasksRoot() string    { return filepath.Join(Root(), "tasks") }
 func LocksRoot() string    { return filepath.Join(Root(), "locks") }
 func BinRoot() string      { return filepath.Join(Root(), "bin") }
 func AdaptersRoot() string { return filepath.Join(Root(), "adapters") }
+func StateRoot() string    { return filepath.Join(Root(), "state") }
 
 var winEnvRe = regexp.MustCompile(`%([A-Za-z0-9_]+)%`)
 

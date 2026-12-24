@@ -18,8 +18,11 @@ export default {
         <label class="span2">${esc(t('run.profile'))}<select name="profile" id="runProfile" required></select></label>
         <label class="span2">${esc(t('run.cwd'))}<input name="cwd" id="runCwd" list="cwdList" required placeholder="E:\\repo" autocomplete="off"><datalist id="cwdList"></datalist></label>
         <label>${esc(t('run.sandbox'))}<select name="sandbox" id="runSandbox" title="${esc(t('run.sandboxHelp'))}"></select></label>
-        <label>${esc(t('run.model'))}<input name="model" placeholder="gpt-5-codex"></label>
+        <label>${esc(t('run.model'))}<input name="model" list="runModels" autocomplete="off"><datalist id="runModels"></datalist></label>
+        <label>${esc(t('run.effort'))}<input name="effort" list="runEfforts" autocomplete="off"><datalist id="runEfforts"></datalist></label>
         <label>${esc(t('run.timeout'))}<input name="timeoutMin" type="number" min="1" max="1440"></label>
+        <label>${esc(t('run.retries'))}<input name="retries" type="number" min="0" max="3" value="0"></label>
+        <label class="check span2" id="runIgnoreWrap" hidden><input type="checkbox" name="ignoreCooldown"> ${esc(t('run.ignoreCooldown'))}</label>
       </div>
       <div class="row between prompt-head">
         <label for="runPrompt">${esc(t('run.prompt'))}</label>
@@ -35,12 +38,25 @@ export default {
     const form = $('#runForm', root);
     const sel = $('#runProfile', root);
 
+    let modelsFor = '';
     const updateSandboxes = () => {
       const tool = (sel.value || '').split('/')[0];
       const x = store.tools.find((a) => a.name === tool);
       const list = x?.exec?.sandboxes || [];
       const keep = $('#runSandbox', root).value;
       $('#runSandbox', root).innerHTML = list.map((s) => `<option ${s === (keep || x.exec.defaultSandbox) ? 'selected' : ''}>${esc(s)}</option>`).join('');
+      const p = store.profiles.find((q) => profileKey(q) === sel.value);
+      form.model.placeholder = p?.defaultModel || t('pr.toolDefault');
+      form.effort.placeholder = p?.defaultEffort || t('pr.toolDefault');
+      form.effort.disabled = !(x?.exec?.effortArgs || []).length;
+      $('#runIgnoreWrap', root).hidden = !p?.cooldown;
+      if (tool && tool !== modelsFor) {
+        modelsFor = tool;
+        api('GET', '/api/models?tool=' + encodeURIComponent(tool)).then((m) => {
+          $('#runModels', root).innerHTML = m.models.map((v) => `<option value="${esc(v)}">`).join('');
+          $('#runEfforts', root).innerHTML = m.efforts.map((v) => `<option value="${esc(v)}">`).join('');
+        }).catch(() => {});
+      }
     };
     const renderTemplates = () => {
       const list = templates.list();
@@ -53,9 +69,10 @@ export default {
       const runnable = store.profiles.filter((p) => p.canExec && p.exists);
       if (!runnable.length) { form.innerHTML = `<p class="muted">${esc(t('run.noProfiles'))}</p>`; return; }
       sel.innerHTML = runnable.map((p) => {
-        const st = store.stats.profiles[profileKey(p)] || {};
-        const load = t('run.load', { r: st.running || 0, max: p.maxParallel });
-        return `<option value="${esc(profileKey(p))}">${esc(profileKey(p))}${p.account?.account ? ' — ' + esc(p.account.account) : ''} (${esc(load)})</option>`;
+        const load = t('run.load', { r: p.running || 0, max: p.maxParallel });
+        const tags = (p.tags || []).length ? ' #' + p.tags.join(' #') : '';
+        const cool = p.cooldown ? ' ⏸ ' + t('run.cooling') : '';
+        return `<option value="${esc(profileKey(p))}">${esc(profileKey(p))}${p.account?.account ? ' — ' + esc(p.account.account) : ''} (${esc(load)})${esc(tags + cool)}</option>`;
       }).join('');
       const cwds = [...new Set([localStorage.getItem('aipLastCwd'), ...(store.stats.recentCwds || [])].filter(Boolean))];
       $('#cwdList', root).innerHTML = cwds.map((c) => `<option value="${esc(c)}">`).join('');
@@ -73,6 +90,8 @@ export default {
         $('#runCwd', root).value = tk.cwd;
         $('#runSandbox', root).value = tk.sandbox;
         form.model.value = tk.model || '';
+        form.effort.value = tk.effort || '';
+        if (tk.retries) form.retries.value = tk.retries;
         if (tk.timeoutSec) form.timeoutMin.value = Math.round(tk.timeoutSec / 60);
         if (fromId) form.prompt.value = d.prompt;
         if (resumeId) {
@@ -124,10 +143,12 @@ export default {
       const btn = $('#runSubmit', root);
       btn.disabled = true;
       guarded(async () => {
+        const common = { model: form.model.value, effort: form.effort.disabled ? '' : form.effort.value,
+          retries: Number(form.retries.value) || 0, ignoreCooldown: form.ignoreCooldown.checked,
+          timeoutSec: (Number(form.timeoutMin.value) || 0) * 60, prompt: form.prompt.value };
         const body = resumeId
-          ? { resumeTask: resumeId, prompt: form.prompt.value, model: form.model.value, timeoutSec: (Number(form.timeoutMin.value) || 0) * 60 }
-          : { tool, profile, cwd: $('#runCwd', root).value, sandbox: $('#runSandbox', root).value, model: form.model.value,
-            timeoutSec: (Number(form.timeoutMin.value) || 0) * 60, prompt: form.prompt.value };
+          ? { resumeTask: resumeId, ...common }
+          : { tool, profile, cwd: $('#runCwd', root).value, sandbox: $('#runSandbox', root).value, ...common };
         const tk = await api('POST', '/api/tasks', body);
         if (!resumeId) localStorage.setItem('aipLastCwd', body.cwd);
         toast(t('run.started') + ': ' + tk.id);

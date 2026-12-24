@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"aip/internal/app"
@@ -67,7 +68,7 @@ func (s *Server) login(r *http.Request) (any, error) {
 		Window     bool `json:"window"`
 	}](r)
 	tool, name := r.PathValue("tool"), r.PathValue("name")
-	if in.Window {
+	if in.Window || s.svc.LoginNeedsConsole(tool) {
 		args, err := s.svc.LoginArgs(tool, name, in.DeviceAuth)
 		if err != nil {
 			return ok(s.svc.OpenWindow(tool, name))
@@ -75,6 +76,15 @@ func (s *Server) login(r *http.Request) (any, error) {
 		return ok(s.svc.OpenWindow(tool, name, args...))
 	}
 	return s.svc.StartLogin(tool, name, in.DeviceAuth)
+}
+
+func (s *Server) suggest(r *http.Request) (any, error) {
+	q := r.URL.Query()
+	var tags []string
+	if v := strings.TrimSpace(q.Get("tags")); v != "" {
+		tags = strings.Split(v, ",")
+	}
+	return s.svc.SuggestProfiles(q.Get("tool"), tags)
 }
 
 func (s *Server) terminal(r *http.Request) (any, error) {

@@ -148,6 +148,16 @@ table.plain td { padding: 6px 10px; }
 .pcard-par { flex-direction: row; align-items: center; gap: 8px; }
 .pcard-par input { width: 70px; padding: 4px 8px; }
 .last-error { font-size: 12px; color: var(--fail); background: var(--fail-bg); padding: 6px 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+.pcard-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.chip.tag { color: var(--info); }
+.chip.model { color: var(--muted); }
+.callout.warn { border-color: var(--warn); background: var(--warn-bg); }
+.cooldown { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0; padding: 6px 8px; white-space: normal; }
+.usage { display: flex; flex-direction: column; gap: 4px; }
+.usage-row { display: grid; grid-template-columns: 84px 1fr 38px; align-items: center; gap: 8px; font-size: 12px; }
+.usage-name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-num { text-align: right; font-variant-numeric: tabular-nums; }
+.bar.ok span { background: var(--ok); } .bar.warn span { background: var(--warn); } .bar.fail span { background: var(--fail); }
 .pcard-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: auto; padding-top: 6px; }
 .pcard-actions .danger { margin-left: auto; }
 

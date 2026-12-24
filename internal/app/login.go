@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"aip/internal/platform"
+	"aip/internal/profile"
 )
 
 const loginTimeout = 15 * time.Minute
@@ -91,6 +92,12 @@ func (s *Service) StartLogin(tool, name string, device bool) (LoginSession, erro
 	if p.IsDefault {
 		return LoginSession{}, errors.New("log in to the default profile with the tool itself")
 	}
+	if err := profile.CheckIsolation(a, p); err != nil {
+		return LoginSession{}, err
+	}
+	if a.LoginInteractive {
+		return LoginSession{}, errors.New("this tool's login uses an interactive menu; open it in a terminal window instead")
+	}
 	args, err := s.LoginArgs(tool, name, device)
 	if err != nil {
 		return LoginSession{}, err
@@ -98,6 +105,9 @@ func (s *Service) StartLogin(tool, name string, device bool) (LoginSession, erro
 	exe, err := exec.LookPath(a.Executable)
 	if err != nil {
 		return LoginSession{}, fmt.Errorf("%s not found on PATH", a.Executable)
+	}
+	if err := platform.CheckBatchArgs(exe, args); err != nil {
+		return LoginSession{}, err
 	}
 
 	s.logins.mu.Lock()

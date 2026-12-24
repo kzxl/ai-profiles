@@ -160,8 +160,9 @@ func (s *Server) dispatch(ctx context.Context, req request) (any, *rpcError) {
 			"protocolVersion": version,
 			"capabilities":    map[string]any{"tools": map[string]any{}},
 			"serverInfo":      map[string]any{"name": "aip", "version": app.Version},
-			"instructions": "Runs headless coding-agent tasks (e.g. Codex) on the user's own isolated account profiles. " +
-				"Pick the profile that fits the task explicitly (list_profiles); do not rotate accounts to get around usage limits.",
+			"instructions": "Runs headless coding-agent tasks (Codex, Claude Code, Grok, OpenCode, Gemini CLI) on the user's own isolated account profiles. " +
+				"Pick the profile that fits the task explicitly (list_profiles shows tags, load, cooldown and usage; suggest_profile filters by tags). " +
+				"When a profile reports a limit (cooldown / retryAfterSec), wait or ask the user; do not rotate accounts to get around usage limits.",
 		}, nil
 	case "notifications/initialized", "notifications/cancelled":
 		return nil, nil

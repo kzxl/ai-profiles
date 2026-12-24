@@ -139,12 +139,20 @@ func (s *Server) routes() http.Handler {
 
 	api("GET /api/info", s.info)
 	api("GET /api/stats", func(*http.Request) (any, error) { return s.svc.Stats() })
-	api("GET /api/tools", func(*http.Request) (any, error) { return s.svc.Tools() })
+	api("GET /api/tools", func(r *http.Request) (any, error) {
+		return s.svc.Tools(r.Context(), r.URL.Query().Get("latest") == "1")
+	})
+	api("POST /api/tools/{tool}/version", func(r *http.Request) (any, error) { return s.svc.RefreshToolVersion(r.PathValue("tool")) })
+	api("GET /api/models", func(r *http.Request) (any, error) { return s.svc.Models(r.URL.Query().Get("tool")) })
+	api("GET /api/suggest", s.suggest)
 
-	api("GET /api/profiles", func(r *http.Request) (any, error) { return s.svc.Profiles(r.URL.Query().Get("tool")) })
+	api("GET /api/profiles", func(r *http.Request) (any, error) { return s.svc.ProfileStatuses(r.URL.Query().Get("tool")) })
 	api("POST /api/profiles", s.addProfile)
 	api("PATCH /api/profiles/{tool}/{name}", s.updateProfile)
 	api("DELETE /api/profiles/{tool}/{name}", s.removeProfile)
+	api("DELETE /api/profiles/{tool}/{name}/cooldown", func(r *http.Request) (any, error) {
+		return ok(s.svc.ClearCooldown(r.PathValue("tool"), r.PathValue("name")))
+	})
 	api("POST /api/profiles/{tool}/{name}/login", s.login)
 	api("POST /api/profiles/{tool}/{name}/terminal", s.terminal)
 

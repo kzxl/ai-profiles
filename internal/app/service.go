@@ -7,8 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"hash/fnv"
-	"os/exec"
+	"os"
 	"strconv"
 	"sync"
 
@@ -19,7 +20,7 @@ import (
 	"aip/internal/task"
 )
 
-const Version = "0.3.0"
+const Version = "0.4.0"
 
 type Service struct {
 	ctx    context.Context
@@ -44,24 +45,6 @@ func (s *Service) manager() (*profile.Manager, error) {
 	return &profile.Manager{Adapters: reg}, nil
 }
 
-type ToolInfo struct {
-	*adapter.Adapter
-	Installed bool `json:"installed"`
-}
-
-func (s *Service) Tools() ([]ToolInfo, error) {
-	reg, err := adapter.Load()
-	if err != nil {
-		return nil, err
-	}
-	var out []ToolInfo
-	for _, a := range reg.All() {
-		_, lookErr := exec.LookPath(a.Executable)
-		out = append(out, ToolInfo{Adapter: a, Installed: lookErr == nil})
-	}
-	return out, nil
-}
-
 func (s *Service) Profiles(tool string) ([]profile.View, error) {
 	m, err := s.manager()
 	if err != nil {
@@ -79,6 +62,13 @@ func (s *Service) ProfilesSignature() string {
 	data, _ := json.Marshal(views)
 	h := fnv.New64a()
 	h.Write(data)
+	if entries, err := os.ReadDir(platform.StateRoot()); err == nil {
+		for _, e := range entries {
+			if info, err := e.Info(); err == nil {
+				fmt.Fprintf(h, "%s:%d;", e.Name(), info.ModTime().UnixNano())
+			}
+		}
+	}
 	return strconv.FormatUint(h.Sum64(), 36)
 }
 
@@ -149,11 +139,24 @@ func (s *Service) RunInteractive(tool, name string, args []string) (int, error) 
 
 // OpenWindow opens a new console running the CLI as the profile (optionally with args, e.g. login).
 func (s *Service) OpenWindow(tool, name string, args ...string) error {
-	_, p, err := s.find(tool, name)
+	a, p, err := s.find(tool, name)
 	if err != nil {
 		return err
 	}
+	if err := profile.CheckIsolation(a, p); err != nil {
+		return err
+	}
 	return profile.OpenWindow(p, args...)
+}
+
+// LoginNeedsConsole reports whether the tool's login must run in a real console.
+func (s *Service) LoginNeedsConsole(tool string) bool {
+	reg, err := adapter.Load()
+	if err != nil {
+		return false
+	}
+	a, err := reg.Get(tool)
+	return err == nil && a.LoginInteractive
 }
 
 func (s *Service) Shim(tool, name, binDir string) (string, error) {
