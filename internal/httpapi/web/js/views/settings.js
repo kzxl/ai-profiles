@@ -2,6 +2,9 @@ import { $, api, confirmDialog, emit, esc, execTools, guarded, store, token, toa
 import { getLang, languages, t } from '../i18n.js';
 import { pruneModal } from './tasks.js';
 
+const EVENTS = ['succeeded', 'failed', 'cooldown_reset'];
+const DEFAULT_EVENTS = ['failed', 'cooldown_reset'];
+
 export default {
   id: 'settings', icon: '⚙', key: 's',
   mount(root) {
@@ -19,6 +22,17 @@ export default {
         <label>${esc(t('st.addr'))}<input name="serveAddr" placeholder="127.0.0.1:7878"></label>
         <div class="end-cell"><button type="submit">${esc(t('common.save'))}</button></div>
       </form></section>
+      <section class="panel"><h2>${esc(t('st.notify'))}</h2><form id="stNotify" class="form">
+        <label class="check"><input type="checkbox" name="toast"> ${esc(t('st.toast'))}</label>
+        <label>${esc(t('st.webhook'))}<input name="webhook" type="url" placeholder="https://…" autocomplete="off"></label>
+        <fieldset><legend>${esc(t('st.notifyOn'))}</legend><div class="row wrap gap">${EVENTS.map((ev) => `<label class="check"><input type="checkbox" name="on" value="${ev}"> ${esc(t('st.ev.' + ev))}</label>`).join('')}</div></fieldset>
+        <div class="row gap end"><button type="button" class="ghost" id="stNotifyTest">${esc(t('st.notifyTest'))}</button><button type="submit">${esc(t('common.save'))}</button></div>
+      </form></section>
+      <section class="panel"><h2>${esc(t('st.mcp'))}</h2><form id="stMcp" class="form">
+        <p class="muted small">${esc(t('st.mcpHint'))}</p>
+        <textarea name="presets" rows="8" class="mono" spellcheck="false" placeholder='{"fs": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "E:\\\\repo"]}}'></textarea>
+        <div class="row end"><button type="submit">${esc(t('common.save'))}</button></div>
+      </form></section>
       <section class="panel"><h2>${esc(t('st.server'))}</h2>
         <label class="check"><input type="checkbox" id="stAuto"> ${esc(t('st.autostart'))}</label>
         <div class="row wrap gap">
@@ -34,27 +48,71 @@ export default {
         <div><dt>${esc(t('st.pid'))}</dt><dd>${esc(info.pid)} · 127.0.0.1:${esc(info.port)}</dd></div>
       </dl></section>`;
     const form = $('#stForm', root);
+    const nf = $('#stNotify', root);
+    const mf = $('#stMcp', root);
+    let cur = {};
+    const fillNotify = () => {
+      const n = cur.notify || {};
+      nf.toast.checked = !!n.toast;
+      nf.webhook.value = n.webhook || '';
+      const on = new Set(n.on?.length ? n.on : DEFAULT_EVENTS);
+      nf.querySelectorAll('input[name=on]').forEach((i) => { i.checked = on.has(i.value); });
+    };
+    // PUT /api/settings replaces everything, so always send the merged object.
+    const save = async (patch) => {
+      const next = { ...cur, ...patch };
+      await api('PUT', '/api/settings', next);
+      cur = next;
+      toast(t('common.saved'));
+    };
 
     guarded(async () => {
       const [s, auto] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/autostart')]);
+      cur = s;
       form.defaultSandbox.value = s.defaultSandbox || '';
       form.defaultTimeoutMin.value = s.defaultTimeoutSec ? Math.round(s.defaultTimeoutSec / 60) : '';
       form.serveAddr.value = s.serveAddr || '';
+      fillNotify();
+      mf.presets.value = s.mcpPresets && Object.keys(s.mcpPresets).length ? JSON.stringify(s.mcpPresets, null, 2) : '';
       $('#stAuto', root).checked = auto.enabled;
+    });
+    const notifyValue = () => ({
+      toast: nf.toast.checked,
+      webhook: nf.webhook.value.trim(),
+      on: [...nf.querySelectorAll('input[name=on]:checked')].map((i) => i.value),
+    });
+    nf.addEventListener('submit', (e) => {
+      e.preventDefault();
+      guarded(async () => { await save({ notify: notifyValue() }); fillNotify(); });
+    });
+    $('#stNotifyTest', root).addEventListener('click', () => guarded(async () => {
+      await save({ notify: notifyValue() });
+      await api('POST', '/api/notify/test');
+      toast(t('st.notifySent'));
+    }));
+    mf.addEventListener('submit', (e) => {
+      e.preventDefault();
+      guarded(async () => {
+        const txt = mf.presets.value.trim();
+        let presets = {};
+        if (txt) {
+          try { presets = JSON.parse(txt); } catch (err) { throw new Error(t('st.mcpInvalid', { e: err.message })); }
+          if (presets.mcpServers && typeof presets.mcpServers === 'object') presets = presets.mcpServers;
+        }
+        await save({ mcpPresets: presets });
+        mf.presets.value = Object.keys(cur.mcpPresets || {}).length ? JSON.stringify(cur.mcpPresets, null, 2) : '';
+      });
     });
 
     $('#stLang', root).addEventListener('change', (e) => emit('lang', e.target.value));
     $('#stTheme', root).addEventListener('change', (e) => emit('theme', e.target.value));
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      guarded(async () => {
-        await api('PUT', '/api/settings', {
-          defaultSandbox: form.defaultSandbox.value,
-          defaultTimeoutSec: (Number(form.defaultTimeoutMin.value) || 0) * 60,
-          serveAddr: form.serveAddr.value.trim(),
-        });
-        toast(t('common.saved'));
-      });
+      guarded(() => save({
+        defaultSandbox: form.defaultSandbox.value,
+        defaultTimeoutSec: (Number(form.defaultTimeoutMin.value) || 0) * 60,
+        serveAddr: form.serveAddr.value.trim(),
+      }));
     });
     $('#stAuto', root).addEventListener('change', async (e) => {
       const ok = await guarded(async () => {

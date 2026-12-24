@@ -16,7 +16,7 @@
   "sharedAssets": [".config/opencode/AGENTS.md", ".config/opencode/agent", ".config/opencode/command"],
   "neverShare": [".local/share/opencode/auth.json", ".local/share/opencode/opencode.db", ".config/opencode/opencode.json"],
   "accountInfo": { "kind": "json-keys", "file": ".local/share/opencode/auth.json" },
-  "version": { "args": ["--version"], "npmPackage": "opencode-ai" },
+  "version": { "args": ["--version"], "npmPackage": "opencode-ai", "updateArgs": ["upgrade"] },
   "exec": {
     "args": ["run", "--format", "json"],
     "sandboxModeArgs": {
@@ -41,6 +41,10 @@
     "eventFormat": "opencode",
     "sessionEvent": { "typeField": "type", "type": "", "path": "sessionID" },
     "errorEvents": { "typeField": "type", "types": ["error"], "messagePaths": ["error.data.message", "error.message", "error.name", "message"] },
-    "lastMessage": { "typeField": "type", "types": ["text"], "path": "part.text", "join": true }
+    "lastMessage": { "typeField": "type", "types": ["text"], "path": "part.text", "join": true },
+    "tokens": {
+      "typeField": "type", "types": ["step_finish"], "sum": true,
+      "input": "part.tokens.input", "cached": "part.tokens.cache.read", "output": "part.tokens.output", "cost": "part.cost"
+    }
   }
 }

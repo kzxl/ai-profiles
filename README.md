@@ -17,8 +17,11 @@ Built-in adapters (other CLIs are added with a JSON adapter file, no code; see [
 | Grok | `GROK_HOME` | `grok -p --output-format stream-json`, resume, effort | device login supported |
 | OpenCode | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `opencode run --format json`, resume, variant | login is interactive (opens a console window) |
 | Gemini CLI | `GEMINI_CLI_HOME` | `gemini -o stream-json`, resume | profiles need Gemini CLI >= 0.25.0; login is interactive |
+| Qwen Code | `QWEN_HOME` | `qwen --output-format stream-json`, resume, system prompt | profiles need Qwen Code >= 0.15.10; login is interactive (`/auth`); adapter built from the docs, not yet run live |
 
-aip checks each CLI's installed version (`--version`, cached by executable) and refuses to create or run non-default profiles when the installed version is older than the adapter's minimum, because older versions would ignore the home variable and use your normal account. `aip tools --latest` (or "Check for updates" in the UI) compares with the latest npm release.
+Not built in, because their login is not scoped by a documented home variable: **GitHub Copilot CLI** (`COPILOT_HOME` moves settings, but the OAuth token goes to the Windows Credential Manager, shared by all profiles) and **Cursor CLI** (`CURSOR_CONFIG_DIR` moves config, but credentials stay elsewhere). Adding them would mix accounts.
+
+aip checks each CLI's installed version (`--version`, cached by executable) and refuses to create or run non-default profiles when the installed version is older than the adapter's minimum, because older versions would ignore the home variable and use your normal account. `aip tools --latest` (or "Check for updates" in the UI) compares with the latest npm release. `aip tools update <tool>` (or "Update" in the UI) runs the CLI's own updater (`claude update`, `codex update`, `grok update`, `opencode upgrade`) or `npm install -g <package>@latest` for npm-installed CLIs; it refuses while a task of that tool is running and never runs from MCP.
 
 ## Intended use and provider terms
 
@@ -66,15 +69,16 @@ aip serve --background             # no console window; aip serve --status / --s
 aip autostart on                   # start the background server at Windows login (HKCU Run key)
 ```
 
-Live updates (server-sent events), Vietnamese/English, light/dark theme, responsive layout, keyboard shortcuts (`g o/p/r/t/d/c/s`, `/`, `?`, Ctrl+Enter).
+Live updates (server-sent events), Vietnamese/English, light/dark theme, responsive layout, keyboard shortcuts (`g o/p/r/t/x/d/c/s`, `/`, `?`, Ctrl+Enter).
 
-- **Overview**: running/queued, 24h success and failures, load per profile, cooldowns, last error, connected orchestrators, tasks per source, installed CLI versions with "Check for updates".
+- **Overview**: running/queued, 24h success and failures, load per profile, cooldowns, last error, connected orchestrators, tasks per source, installed CLI versions with "Check for updates" and "Update".
 - **Profiles**: one card per account with login state, health from Doctor, tags, default model/effort, cooldown (with Clear), plan usage bars and reset times, parallel limit and last error. Edit (✎) works for the default profile too (metadata only). Login runs in the background and shows the sign-in URL or device code in the page; CLIs with interactive-only login open a console window. Remove asks whether to keep the folder; deleting requires typing the name.
-- **Run task**: model and effort suggestions (from the tool's model cache), retries, "run anyway" for a profile in cooldown, recent folders, prompt templates (stored in the browser), Ctrl+Enter. "Continue" resumes a task's session on the same profile.
-- **Tasks**: filters (status, profile, source), search, pagination, durations; detail with the final message as Markdown, error kind and retry time, a timeline per CLI format (Codex, Claude/Grok, OpenCode, Gemini: messages, thinking, tools, commands, file changes, rate-limit notices, retries, token usage), the prompt and raw events. Run again, continue, edit & run, cancel, clean up old tasks.
+- **Run task**: model and effort suggestions (from the tool's model cache), retries, private git worktree, "wait for the cooldown" or "run anyway" for a profile in cooldown, extra instructions and MCP presets, recent folders, prompt templates (stored in the browser), Ctrl+Enter. "Continue" resumes a task's session on the same profile.
+- **Tasks**: filters (status, profile, source), search, pagination, durations; detail with the final message as Markdown, error kind and retry time, tokens and cost, a timeline per CLI format (Codex, Claude/Grok/Qwen, OpenCode, Gemini: messages, thinking, tools, commands, file changes, rate-limit notices, retries, token usage), **Changes** (files with +/−, colored diff, Apply / Discard for worktrees, Revert for in-place edits), the prompt with its instructions, and raw events. Run again, continue, edit & run, cancel, clean up old tasks.
+- **Statistics**: tasks, failures, limits, tokens, cost and run time per day and per profile (7/30/90 days).
 - **Doctor**: checks with one-click fixes (relink shared assets, rewrite required settings).
 - **Connect agents**: one-click MCP setup for Cursor (`~/.cursor/mcp.json`), Codex (`~/.codex/config.toml`) and Claude Code (`claude mcp add`); each file is backed up first and only changed when you click. MCP self-test, connected clients, manual snippets.
-- **Settings**: default sandbox and timeout, listen address, autostart, regenerate token, stop server.
+- **Settings**: default sandbox and timeout, listen address, notifications, MCP presets, autostart, regenerate token, stop server.
 
 Windows has no tray icon; use `--background` + autostart, and stop from Settings or `aip serve --stop`.
 
@@ -88,15 +92,23 @@ Headless tasks run the CLI's non-interactive mode (see the table above) in the c
 - `suggest_profile` filters by tool and tags and orders by availability and free slots. It does not rank by remaining quota.
 - Each profile can have a `defaultModel` and `defaultEffort`, used when a task doesn't set them. `list_tools` returns supported sandboxes, efforts and the models found in the tool's model cache.
 
-**Usage limits.** Failures are classified as `rate_limited`, `out_of_credits`, `auth`, `timeout`, `canceled` or `error`, with a `retryAt` parsed from the CLI's message when present. A limit puts that profile in cooldown (until the reported reset, otherwise 15 minutes for rate limits, 1 hour for credits; login errors until the next success). New tasks on a cooling profile are refused with `retryAfterSec`; the orchestrator waits or explicitly chooses another profile. The CLI and UI can override (`--ignore-cooldown`), MCP cannot. `retries` (0-3) re-runs on the **same** profile only after a short rate limit (2 minutes or less).
+**Usage limits.** Failures are classified as `rate_limited`, `out_of_credits`, `auth`, `timeout`, `canceled` or `error`, with a `retryAt` parsed from the CLI's message when present. A limit puts that profile in cooldown (until the reported reset, otherwise 15 minutes for rate limits, 1 hour for credits; login errors until the next success). New tasks on a cooling profile are refused with `retryAfterSec`; the orchestrator waits or explicitly chooses another profile. With `waitCooldown` the task is queued on the **same** profile and starts when the reported reset time passes (only when that time is known and at most 6 hours away). The CLI and UI can override (`--ignore-cooldown`), MCP cannot. `retries` (0-3) re-runs on the **same** profile only after a short rate limit (2 minutes or less).
 
-**MCP** (tools: `list_tools`, `list_profiles`, `suggest_profile`, `run_task`, `get_task`, `list_tasks`, `cancel_task`):
+**Changes and worktrees.** With `worktree` the task runs in its own git worktree (`.ai-profiles\worktrees\<id>`, branch `aip/<id>`), created from your current state including uncommitted files, so parallel tasks never touch your checkout. When it finishes, aip records the changed files and the diff (`changes.patch`). **Apply** puts the changes into your working tree with `git apply` (refused without changing anything if they don't apply cleanly) and removes the worktree; **Discard** deletes it. Continuing a worktree task reuses the same worktree, and Apply takes all of its turns. Tasks with `workspace-write` that run directly in a git repository also record their diff (from a snapshot taken through a temporary index, so your index is never touched) and can be **reverted**. Your `core.autocrlf` and `.gitattributes` apply as usual.
+
+**Instructions and MCP servers.** `instructions` adds a system prompt for one task (Claude `--append-system-prompt-file`, Grok `--rules`, Qwen `--append-system-prompt`; other CLIs get it in front of the prompt). `mcpServers` enables MCP servers by name, **only from the presets you define in Settings** (Claude-style `{"name": {"command": ..., "args": [...]}}` or `{"url": ...}`), because MCP servers run outside the CLI's sandbox; agents cannot pass their own commands. Supported by Claude Code (`--mcp-config`).
+
+**Notifications.** Windows notification and/or a webhook (JSON POST) when a task succeeds or fails and when a cooldown ends (the latter while `aip serve` runs). Configure in Settings; `aip notify test`.
+
+**Tokens and cost.** Read from each CLI's own events (Codex, Claude, Grok, OpenCode, Gemini, Qwen; cost only where the CLI reports it) and stored on the task. `aip stats` or the Statistics page.
+
+**MCP** (tools: `list_tools`, `list_profiles`, `suggest_profile`, `run_task`, `get_task`, `list_tasks`, `cancel_task`, `get_task_changes`, `apply_task_changes`, `discard_task_changes`):
 
 ```json
 { "mcpServers": { "aip": { "command": "C:\\path\\to\\aip.exe", "args": ["mcp"] } } }
 ```
 
-`run_task` waits up to `waitSec` (default 600) and returns the task with `lastMessage`; longer tasks keep running and can be polled with `get_task`. Optional `model`, `effort`, `sandbox`, `retries`. Pass `resumeTask` to continue an earlier task's session (same profile). Tasks are tagged with the client name (`mcp:cursor`, `mcp:claude-code`, ...).
+`run_task` waits up to `waitSec` (default 600) and returns the task with `lastMessage`; longer tasks keep running and can be polled with `get_task`. Optional `model`, `effort`, `sandbox`, `retries`, `worktree`, `waitCooldown`, `instructions`, `mcpServers` (preset names from `list_tools.mcpPresets`). Pass `resumeTask` to continue an earlier task's session (same profile). Tasks are tagged with the client name (`mcp:cursor`, `mcp:claude-code`, ...).
 
 Register with one command: `aip connect` (status), `aip connect install cursor|codex|claude`, `aip connect test`.
 
@@ -107,7 +119,7 @@ curl -X POST http://127.0.0.1:7878/api/tasks -H "Authorization: Bearer $TOKEN" \
   -d '{"tool":"codex","profile":"work","cwd":"E:/repo","prompt":"Summarize this repo","wait":true}'
 ```
 
-Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/stats`, plus the management routes used by the UI.
+Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/tasks/{id}/patch`, `POST /api/tasks/{id}/apply|discard|revert`, `GET /api/stats`, `GET /api/stats/history?days=30`, plus the management routes used by the UI (`POST /api/tools/{tool}/update`, `POST /api/notify/test`, settings, ...).
 
 **CLI**:
 
@@ -115,9 +127,14 @@ Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profile
 aip exec codex work --cwd E:\repo "Summarize this repo"     # prints the task as JSON, exit 1 on failure
 aip exec claude work --model sonnet --effort high --retries 2 --cwd . "Review the diff"
 Get-Content prompt.md | aip exec codex work --cwd . -       # prompt from stdin
+aip exec claude work --worktree --sandbox workspace-write --cwd E:\repo "Add input validation"
+aip exec claude work --instructions @role.md --mcp docs --cwd . "Update the API docs"
+aip exec codex work --wait-cooldown --cwd . "Long refactor"  # queue on this profile until its limit resets
+aip changes <id> [--patch]; aip apply <id>; aip discard <id>; aip revert <id>
 aip resume <id> "Now add tests"                               # continue the same session
 aip rerun <id>; aip tasks; aip task <id> --events 50; aip cancel <id>
-aip prune --days 30                                            # delete old finished tasks
+aip stats --days 7                                             # tasks, tokens and cost per profile
+aip prune --days 30                                            # delete old finished tasks (and their worktrees)
 ```
 
 ## Data layout
@@ -127,12 +144,13 @@ aip prune --days 30                                            # delete old fini
 - `profiles.json`: registered profiles
 - `profiles\<tool>\<name>\`: profile homes
 - `adapters\*.json`: user adapters (override built-ins by name)
-- `tasks\<id>\`: task records
+- `tasks\<id>\`: task records (prompt, events, stderr, final message, `instructions.txt`, `mcp.json`, `changes.patch`)
+- `worktrees\<id>\`: git worktrees of worktree tasks until applied or discarded
 - `state\`: per-profile cooldown and last plan usage; `versions.json` (CLI version cache)
 - `locks\`: cross-process locks (profile store, parallel slots)
 - `bin\`: generated shims
 - `token`: HTTP API token
-- `settings.json`: defaults from the Settings page
+- `settings.json`: defaults, notifications and MCP presets from the Settings page
 - `serve.json`, `serve.log`: the running server (pid, address) and its output
 - `clients\`: connected MCP clients (removed when they exit)
 

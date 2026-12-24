@@ -1,4 +1,4 @@
-import { api, esc, fmtAgo, guarded, kindLabel, loadProfiles, on, profileKey, sourceLabel, statusBadge, store } from '../core.js';
+import { api, confirmDialog, esc, fmtAgo, modal, guarded, kindLabel, loadProfiles, on, profileKey, sourceLabel, statusBadge, store } from '../core.js';
 import { t } from '../i18n.js';
 
 function card(label, value, sub = '', cls = '') {
@@ -25,9 +25,11 @@ export default {
             : v.updateAvailable ? `<span class="s-queued">${esc(t('ov.update', { v: v.latest }))}</span>`
               : v.latest ? `<span class="s-succeeded">${esc(t('ov.upToDate'))}</span>` : '';
         if (!state && v.error && v.error.startsWith('latest')) state = `<span class="muted">${esc(t('ov.latestFailed'))}</span>`;
+        const canUpdate = x.installed && ((x.version?.updateArgs || []).length || x.version?.npmPackage);
         return `<tr><td class="nowrap"><b>${esc(x.displayName || x.name)}</b> <span class="muted small">${esc(x.name)}</span></td>
           <td class="nowrap mono">${esc(v.version || '—')}</td><td class="small">${state}</td>
-          <td class="small muted ellipsis" title="${esc(v.path || '')}">${esc(v.path || '')}</td></tr>`;
+          <td class="small muted ellipsis" title="${esc(v.path || '')}">${esc(v.path || '')}</td>
+          <td class="nowrap">${canUpdate ? `<button class="small ${v.updateAvailable || (v.min && !v.meetsMin) ? '' : 'ghost'}" data-update="${esc(x.name)}">${esc(t('ov.updateBtn'))}</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table>`;
     };
     renderTools(store.tools);
@@ -35,6 +37,23 @@ export default {
       e.target.disabled = true;
       try { store.tools = await api('GET', '/api/tools?latest=1'); renderTools(store.tools); } finally { e.target.disabled = false; }
     }));
+    el('ovTools').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-update]');
+      if (b) guarded(() => updateTool(b.dataset.update, b));
+    });
+    const updateTool = async (name, btn) => {
+      const x = store.tools.find((a) => a.name === name);
+      const label = x?.displayName || name;
+      if (!(await confirmDialog(t('ov.updateTitle', { t: label }), esc(t('ov.updateConfirm', { t: label })), { okLabel: t('ov.updateBtn') }))) return;
+      btn.disabled = true;
+      btn.textContent = t('ov.updating');
+      let r;
+      try { r = await api('POST', `/api/tools/${encodeURIComponent(name)}/update`); } finally { btn.disabled = false; btn.textContent = t('ov.updateBtn'); }
+      store.tools = await api('GET', '/api/tools');
+      renderTools(store.tools);
+      const title = r.error ? t('ov.updateFailed') : t('ov.updated', { t: label, v: r.versionInfo?.version || '?' });
+      modal({ title, body: `${r.error ? `<div class="callout fail">${esc(r.error)}</div>` : ''}<pre class="raw">${esc(r.output || '')}</pre>`, actions: [{ label: t('common.close') }] });
+    };
 
     const loadMain = () => guarded(async () => {
       const [, recent] = await Promise.all([loadProfiles(), api('GET', '/api/tasks?limit=8')]);

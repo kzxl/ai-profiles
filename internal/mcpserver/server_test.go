@@ -51,7 +51,7 @@ func TestMCPRoundTrip(t *testing.T) {
 	if v := got["1"]["result"].(map[string]any)["protocolVersion"]; v != "2025-03-26" {
 		t.Fatalf("protocolVersion = %v", v)
 	}
-	if n := len(got["2"]["result"].(map[string]any)["tools"].([]any)); n != 7 {
+	if n := len(got["2"]["result"].(map[string]any)["tools"].([]any)); n != 10 {
 		t.Fatalf("tools = %d", n)
 	}
 	ok := got["3"]["result"].(map[string]any)

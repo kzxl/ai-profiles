@@ -1,0 +1,45 @@
+{
+  "name": "qwen",
+  "displayName": "Qwen Code",
+  "executable": "qwen",
+  "homeEnvVar": "QWEN_HOME",
+  "defaultHome": "~/.qwen",
+  "extraEnv": {},
+  "loginArgs": [],
+  "deviceAuthArgs": [],
+  "initConfig": [],
+  "sharedAssets": ["QWEN.md", "commands", "skills", "agents"],
+  "neverShare": ["oauth_creds.json", "settings.json", ".env", "installation_id", "projects", "tmp"],
+  "version": { "args": ["--version"], "min": "0.15.10", "npmPackage": "@qwen-code/qwen-code" },
+  "exec": {
+    "args": ["--output-format", "stream-json"],
+    "sandboxModeArgs": {
+      "read-only": ["--approval-mode", "plan"],
+      "workspace-write": ["--approval-mode", "auto-edit"]
+    },
+    "modelArgs": ["--model", "{model}"],
+    "instructionsArgs": ["--append-system-prompt", "{instructions}"],
+    "promptArgs": [],
+    "resume": {
+      "args": ["--output-format", "stream-json", "--resume", "{session}"],
+      "sandboxModeArgs": {
+        "read-only": ["--approval-mode", "plan"],
+        "workspace-write": ["--approval-mode", "auto-edit"]
+      },
+      "modelArgs": ["--model", "{model}"],
+      "instructionsArgs": ["--append-system-prompt", "{instructions}"],
+      "promptArgs": []
+    },
+    "sandboxes": ["read-only", "workspace-write"],
+    "defaultSandbox": "read-only",
+    "models": ["qwen3-coder-plus"],
+    "eventFormat": "claude",
+    "sessionEvent": { "typeField": "type", "type": "system", "path": "session_id" },
+    "errorEvents": { "typeField": "type", "types": ["result", "error"], "messagePaths": ["result", "error.message", "message"] },
+    "lastMessage": { "typeField": "type", "types": ["result"], "path": "result" },
+    "tokens": {
+      "typeField": "type", "types": ["result"],
+      "input": "usage.input_tokens", "cached": "usage.cache_read_input_tokens", "output": "usage.output_tokens"
+    }
+  }
+}

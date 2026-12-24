@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"aip/internal/platform"
 )
 
 func init() {
@@ -151,7 +154,7 @@ func (claudeCLI) Install(exe string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("claude not found on PATH")
 	}
-	out, err := exec.Command(claude, "mcp", "add", "--scope", "user", ServerName, "--", exe, "mcp").CombinedOutput()
+	out, err := platform.Command(context.Background(), claude, "mcp", "add", "--scope", "user", ServerName, "--", exe, "mcp").CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("claude mcp add: %v: %s", err, strings.TrimSpace(string(out)))
 	}

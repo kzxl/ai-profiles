@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 
 	"aip/internal/platform"
 )
@@ -15,6 +18,42 @@ type Settings struct {
 	DefaultTimeoutSec int    `json:"defaultTimeoutSec,omitempty"`
 	DefaultSandbox    string `json:"defaultSandbox,omitempty"`
 	ServeAddr         string `json:"serveAddr,omitempty"`
+	// MCPPresets are MCP server definitions (Claude/Cursor mcpServers format)
+	// that tasks may enable by name. Only the user edits them (UI/CLI), so an
+	// orchestrator cannot make a task start arbitrary programs.
+	MCPPresets map[string]map[string]any `json:"mcpPresets,omitempty"`
+	Notify     Notify                    `json:"notify,omitzero"`
+}
+
+// Notify configures notifications for task results and cooldown resets.
+type Notify struct {
+	Toast   bool     `json:"toast,omitempty"`   // Windows notification
+	Webhook string   `json:"webhook,omitempty"` // POST JSON to this URL
+	On      []string `json:"on,omitempty"`      // events; empty = DefaultEvents
+}
+
+const (
+	EventSucceeded     = "succeeded"
+	EventFailed        = "failed"
+	EventCooldownReset = "cooldown_reset"
+)
+
+var (
+	AllEvents     = []string{EventSucceeded, EventFailed, EventCooldownReset}
+	DefaultEvents = []string{EventFailed, EventCooldownReset}
+	PresetNameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+)
+
+// Wants reports whether notifications are enabled for event.
+func (n Notify) Wants(event string) bool {
+	if !n.Toast && n.Webhook == "" {
+		return false
+	}
+	on := n.On
+	if len(on) == 0 {
+		on = DefaultEvents
+	}
+	return slices.Contains(on, event)
 }
 
 const DefaultServeAddr = "127.0.0.1:7878"
@@ -36,9 +75,37 @@ func Load() (Settings, error) {
 	return s, nil
 }
 
-func Save(s Settings) error {
+func (s Settings) validate() error {
 	if s.DefaultTimeoutSec < 0 || s.DefaultTimeoutSec > 24*3600 {
 		return errors.New("defaultTimeoutSec must be between 0 and 86400")
+	}
+	for name, p := range s.MCPPresets {
+		if !PresetNameRe.MatchString(name) {
+			return fmt.Errorf("invalid MCP preset name %q", name)
+		}
+		_, cmd := p["command"].(string)
+		_, u := p["url"].(string)
+		if !cmd && !u {
+			return fmt.Errorf("MCP preset %q needs a \"command\" or a \"url\"", name)
+		}
+	}
+	if w := s.Notify.Webhook; w != "" {
+		u, err := url.Parse(w)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return errors.New("notify.webhook must be an http(s) URL")
+		}
+	}
+	for _, e := range s.Notify.On {
+		if !slices.Contains(AllEvents, e) {
+			return fmt.Errorf("unknown notify event %q (allowed: %v)", e, AllEvents)
+		}
+	}
+	return nil
+}
+
+func Save(s Settings) error {
+	if err := s.validate(); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(platform.Root(), 0o700); err != nil {
 		return err

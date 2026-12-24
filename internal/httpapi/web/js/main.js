@@ -5,12 +5,13 @@ import overview from './views/overview.js';
 import profiles from './views/profiles.js';
 import run from './views/run.js';
 import tasks from './views/tasks.js';
+import stats from './views/stats.js';
 import doctor from './views/doctor.js';
 import connect from './views/connect.js';
 import settings from './views/settings.js';
 
 // A view: { id, icon, key (shortcut), mount(root, route) -> cleanup? }.
-const views = [overview, profiles, run, tasks, doctor, connect, settings];
+const views = [overview, profiles, run, tasks, stats, doctor, connect, settings];
 const byId = Object.fromEntries(views.map((v) => [v.id, v]));
 
 let cleanup = null;
@@ -115,7 +116,7 @@ $('#tokenSave').addEventListener('click', () => {
 function showHelp() {
   const row = (k, d) => `<tr><td><kbd>${k}</kbd></td><td>${esc(d)}</td></tr>`;
   modal({ title: t('kb.title'), body: `<table class="plain">${[
-    row('g o · g p · g r · g t · g d · g c · g s', t('kb.nav')), row('/', t('kb.search')),
+    row('g o · g p · g r · g t · g x · g d · g c · g s', t('kb.nav')), row('/', t('kb.search')),
     row('Ctrl + Enter', t('kb.run')), row('?', t('kb.help')), row('Esc', t('common.close')),
   ].join('')}</table>` });
 }

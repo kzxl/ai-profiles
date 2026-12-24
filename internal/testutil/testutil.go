@@ -49,6 +49,8 @@ func Setup(t *testing.T) Fake {
 		"if \"%PROMPT%\"==\"flaky\" if not exist \"%FAKE_HOME%\\flaky.flag\" goto flaky\r\n" +
 		"echo {\"type\":\"thread.started\",\"thread_id\":\"sess-1\"}\r\n" +
 		"echo {\"type\":\"started\",\"sandbox\":\"%3\",\"effort\":\"%4\"}\r\n" +
+		"echo {\"type\":\"tokens\",\"in\":10,\"out\":5,\"cost\":0.25}\r\n" +
+		"if \"%PROMPT%\"==\"edit\" (echo changed> a.txt & echo new> new.txt)\r\n" +
 		"if \"%PROMPT%\"==\"nooutput\" (echo {\"type\":\"result\",\"result\":\"from-event\"} & exit /b 0)\r\n" +
 		"echo done:%PROMPT%:%FAKE_HOME%> \"%2\"\r\n" +
 		"exit /b 0\r\n" +
@@ -76,12 +78,14 @@ func Setup(t *testing.T) Fake {
 		"accountInfo":  map[string]string{"kind": "json-path", "file": "account.json", "emailPath": "user.email", "planPath": "user.plan"},
 		"exec": map[string]any{
 			"args": []string{"exec", "{output}"}, "sandboxArgs": []string{"{sandbox}"}, "effortArgs": []string{"{effort}"},
-			"resume":       map[string]any{"args": []string{"resume", "{output}", "{session}"}},
-			"sessionEvent": map[string]string{"typeField": "type", "type": "thread.started", "path": "thread_id"},
-			"errorEvents":  map[string]any{"typeField": "type", "types": []string{"error"}, "messagePaths": []string{"message"}},
-			"lastMessage":  map[string]any{"typeField": "type", "types": []string{"result"}, "path": "result"},
-			"sandboxes":    []string{"read-only", "workspace-write"},
-			"efforts":      []string{"low", "high"},
+			"instructionsArgs": []string{"--instructions-file", "{instructionsFile}"},
+			"resume":           map[string]any{"args": []string{"resume", "{output}", "{session}"}},
+			"sessionEvent":     map[string]string{"typeField": "type", "type": "thread.started", "path": "thread_id"},
+			"errorEvents":      map[string]any{"typeField": "type", "types": []string{"error"}, "messagePaths": []string{"message"}},
+			"lastMessage":      map[string]any{"typeField": "type", "types": []string{"result"}, "path": "result"},
+			"sandboxes":        []string{"read-only", "workspace-write"},
+			"efforts":          []string{"low", "high"},
+			"tokens":           map[string]any{"typeField": "type", "types": []string{"tokens"}, "input": "in", "output": "out", "cost": "cost", "sum": true},
 		},
 	}
 	data, _ := json.MarshalIndent(adapter, "", "  ")

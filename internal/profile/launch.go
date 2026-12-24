@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ func RunInteractive(a *adapter.Adapter, p Profile, args []string) (int, error) {
 	if err := platform.CheckBatchArgs(exe, args); err != nil {
 		return 1, err
 	}
-	cmd := exec.Command(exe, args...)
+	cmd := platform.Command(context.Background(), exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	cmd.Env = platform.MergeEnv(a.Env(p.Home))
 	err = cmd.Run()

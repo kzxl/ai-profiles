@@ -102,9 +102,9 @@ func (s *Service) Stats() (Stats, error) {
 			}
 			out.BySource[src]++
 		}
-		if t.Cwd != "" && !seenCwd[t.Cwd] && len(out.RecentCwds) < 12 {
-			seenCwd[t.Cwd] = true
-			out.RecentCwds = append(out.RecentCwds, t.Cwd)
+		if cwd := taskCwd(t); cwd != "" && !seenCwd[cwd] && len(out.RecentCwds) < 12 {
+			seenCwd[cwd] = true
+			out.RecentCwds = append(out.RecentCwds, cwd)
 		}
 	}
 	return out, nil

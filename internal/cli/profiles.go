@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"strconv"
@@ -13,7 +14,17 @@ import (
 )
 
 func init() {
-	Register(&Command{Name: "tools", Group: "Profiles", Args: "[--latest] [--refresh] [--json]", Summary: "supported CLIs and installed versions (--latest asks npm)", Run: cmdTools})
+	Register(&Command{Name: "tools", Group: "Profiles", Args: "[--latest] [--refresh] [--json] | update <tool>", Summary: "supported CLIs and installed versions (--latest asks npm); update one", Run: cmdTools})
+	Register(&Command{Name: "notify", Group: "Other", Args: "test", Summary: "send a test notification (configure in the Web UI settings)", Run: func(env *Env, args []string) error {
+		if err := need(args, 1, "notify test"); err != nil || args[0] != "test" {
+			return errors.New("usage: aip notify test")
+		}
+		if err := env.Svc.TestNotify(); err != nil {
+			return err
+		}
+		fmt.Fprintln(env.Stdout, "Test notification sent.")
+		return nil
+	}})
 	Register(&Command{Name: "list", Group: "Profiles", Args: "[tool] [--json]", Summary: "profiles with login, tags, load, cooldown and usage", Run: cmdList})
 	Register(&Command{Name: "add", Group: "Profiles", Args: "<tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n] [--device-auth] [--no-login]", Summary: "create a profile, then log in", Run: cmdAdd})
 	Register(&Command{Name: "login", Group: "Profiles", Args: "<tool> <name> [--device-auth]", Summary: "run the CLI's login inside the profile", Run: cmdLogin})
@@ -32,6 +43,21 @@ func init() {
 }
 
 func cmdTools(env *Env, args []string) error {
+	if len(args) > 0 && args[0] == "update" {
+		if err := need(args, 2, "tools update <tool>"); err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "Updating %s...\n", args[1])
+		out, info, err := env.Svc.UpdateTool(context.Background(), args[1])
+		if out != "" {
+			fmt.Fprintln(env.Stdout, out)
+		}
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(env.Stdout, "%s is now %s\n", args[1], dash(info.Version))
+		return nil
+	}
 	fs := flag.NewFlagSet("tools", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
 	latest := fs.Bool("latest", false, "")

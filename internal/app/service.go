@@ -20,7 +20,7 @@ import (
 	"aip/internal/task"
 )
 
-const Version = "0.4.0"
+const Version = "0.5.0"
 
 type Service struct {
 	ctx    context.Context
@@ -197,7 +197,8 @@ func (s *Service) StartTask(req task.Request, wait bool) (task.Task, error) {
 	if err != nil {
 		return task.Task{}, err
 	}
-	r := &task.Runner{Profiles: m, Defaults: task.Defaults{TimeoutSec: st.DefaultTimeoutSec, Sandbox: st.DefaultSandbox}}
+	r := &task.Runner{Profiles: m, OnFinish: s.notifyTask,
+		Defaults: task.Defaults{TimeoutSec: st.DefaultTimeoutSec, Sandbox: st.DefaultSandbox, MCPPresets: st.MCPPresets}}
 	job, err := r.Prepare(req)
 	if err != nil {
 		return task.Task{}, err

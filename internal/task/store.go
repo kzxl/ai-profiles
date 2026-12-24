@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"aip/internal/gitws"
 	"aip/internal/platform"
 )
 
@@ -53,6 +54,24 @@ type Request struct {
 	Retries int `json:"retries,omitempty"`
 	// IgnoreCooldown runs even though the profile recently hit a limit (user decision).
 	IgnoreCooldown bool `json:"ignoreCooldown,omitempty"`
+	// WaitCooldown queues the task on the same profile until its cooldown ends
+	// (at most MaxCooldownWait) instead of refusing it.
+	WaitCooldown bool `json:"waitCooldown,omitempty"`
+	// Worktree runs the task in a private git worktree of cwd's repository;
+	// its changes can then be applied to the repository or discarded.
+	Worktree bool `json:"worktree,omitempty"`
+	// Instructions are added to the system prompt (or prepended to the prompt).
+	Instructions string `json:"instructions,omitempty"`
+	// MCPServers enables MCP server presets (defined by the user in settings) by name.
+	MCPServers []string `json:"mcpServers,omitempty"`
+}
+
+// Tokens are the token counts and cost reported by the CLI for one task.
+type Tokens struct {
+	Input   int64   `json:"input"`
+	Cached  int64   `json:"cached,omitempty"`
+	Output  int64   `json:"output"`
+	CostUSD float64 `json:"costUsd,omitempty"`
 }
 
 type Task struct {
@@ -81,6 +100,13 @@ type Task struct {
 	SessionID     string     `json:"sessionId,omitempty"`
 	ResumeOf      string     `json:"resumeOf,omitempty"`
 	LastMessage   string     `json:"lastMessage,omitempty"`
+	// NotBefore delays the start until a cooldown ends (WaitCooldown).
+	NotBefore    *time.Time     `json:"notBefore,omitempty"`
+	Workspace    *Workspace     `json:"workspace,omitempty"`
+	Changes      *gitws.Changes `json:"changes,omitempty"`
+	Tokens       *Tokens        `json:"tokens,omitempty"`
+	Instructions bool           `json:"instructions,omitempty"` // instructions.txt was given
+	MCPServers   []string       `json:"mcpServers,omitempty"`
 }
 
 const (
@@ -90,6 +116,9 @@ const (
 	fileStderr = "stderr.log"
 	fileLast   = "last.txt"
 	fileCancel = "cancel"
+	filePatch  = "changes.patch"
+	fileInstr  = "instructions.txt"
+	fileMCP    = "mcp.json"
 )
 
 var idRe = regexp.MustCompile(`^[0-9]{8}-[0-9]{6}\.[0-9]{3}-[0-9a-f]{6}$`)
@@ -113,14 +142,41 @@ func preview(s string) string {
 func create(req Request, format string) (Task, error) {
 	t := Task{ID: newID(), Tool: req.Tool, Profile: req.Profile, Cwd: req.Cwd, Sandbox: req.Sandbox, Format: format,
 		Model: req.Model, Effort: req.Effort, Source: req.Source, Status: Queued, PromptPreview: preview(req.Prompt),
-		Created: time.Now(), RunnerPID: os.Getpid(), TimeoutSec: req.TimeoutSec, ResumeOf: req.ResumeTask, Retries: req.Retries}
+		Created: time.Now(), RunnerPID: os.Getpid(), TimeoutSec: req.TimeoutSec, ResumeOf: req.ResumeTask, Retries: req.Retries,
+		Instructions: strings.TrimSpace(req.Instructions) != "", MCPServers: req.MCPServers}
 	if err := os.MkdirAll(Dir(t.ID), 0o700); err != nil {
 		return t, err
 	}
 	if err := os.WriteFile(filepath.Join(Dir(t.ID), filePrompt), []byte(req.Prompt), 0o600); err != nil {
 		return t, err
 	}
-	return t, save(t)
+	if t.Instructions {
+		if err := os.WriteFile(filepath.Join(Dir(t.ID), fileInstr), []byte(req.Instructions), 0o600); err != nil {
+			return t, err
+		}
+	}
+	return t, nil
+}
+
+// Instructions returns the extra instructions given to a task.
+func Instructions(id string) string {
+	if !idRe.MatchString(id) {
+		return ""
+	}
+	data, _ := os.ReadFile(filepath.Join(Dir(id), fileInstr))
+	return string(data)
+}
+
+// Patch returns the diff recorded for a task ("" if none).
+func Patch(id string) (string, error) {
+	if !idRe.MatchString(id) {
+		return "", fmt.Errorf("invalid task id %q", id)
+	}
+	data, err := os.ReadFile(filepath.Join(Dir(id), filePatch))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return string(data), err
 }
 
 func save(t Task) error {
@@ -217,6 +273,11 @@ func Prune(cutoff time.Time) (int, error) {
 		t, err := Get(id)
 		if err != nil || !t.Status.Done() || !t.Created.Before(cutoff) {
 			continue
+		}
+		if ws := t.Workspace; ws != nil && ws.Mode == WorkspaceWorktree && ws.State == "" && filepath.Base(ws.Path) == t.ID {
+			if err := gitws.Remove(ws.Repo, ws.Path, ws.Branch); err != nil {
+				return n, fmt.Errorf("task %s: remove worktree: %w", id, err)
+			}
 		}
 		if err := os.RemoveAll(Dir(id)); err != nil {
 			return n, err

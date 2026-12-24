@@ -111,7 +111,7 @@ func TestTaskRunsInProfileHome(t *testing.T) {
 		t.Fatalf("task = %+v", done)
 	}
 	events, _ := svc.TaskEvents(done.ID, 10)
-	if len(events) != 2 || !strings.Contains(events[1], `"sandbox":"read-only"`) || done.SessionID != "sess-1" {
+	if len(events) != 3 || !strings.Contains(events[1], `"sandbox":"read-only"`) || done.SessionID != "sess-1" {
 		t.Fatalf("events = %q, session = %q", events, done.SessionID)
 	}
 

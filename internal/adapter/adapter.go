@@ -34,7 +34,8 @@ type AccountSpec struct {
 }
 
 // ExecArgs builds one command line. Placeholders: {cwd}, {output}, {sandbox},
-// {model}, {effort}, {session}, {promptFile}. The prompt is also written to stdin.
+// {model}, {effort}, {session}, {promptFile}, {instructionsFile},
+// {instructions}, {mcpConfigFile}. The prompt is also written to stdin.
 type ExecArgs struct {
 	Args        []string `json:"args"`
 	SandboxArgs []string `json:"sandboxArgs"`
@@ -42,7 +43,13 @@ type ExecArgs struct {
 	SandboxModeArgs map[string][]string `json:"sandboxModeArgs,omitempty"`
 	ModelArgs       []string            `json:"modelArgs"`
 	EffortArgs      []string            `json:"effortArgs,omitempty"`
-	PromptArgs      []string            `json:"promptArgs"`
+	// InstructionsArgs add per-task instructions to the system prompt; without
+	// them the instructions are prepended to the prompt.
+	InstructionsArgs []string `json:"instructionsArgs,omitempty"`
+	// MCPConfigArgs load extra MCP servers from a generated JSON file
+	// ({"mcpServers": {...}}); tasks can only use servers from the user's presets.
+	MCPConfigArgs []string `json:"mcpConfigArgs,omitempty"`
+	PromptArgs    []string `json:"promptArgs"`
 }
 
 // ExecSpec describes how to run non-interactive tasks.
@@ -68,6 +75,20 @@ type ExecSpec struct {
 	UsageEvent *UsageEvent `json:"usageEvent,omitempty"`
 	// ErrorKinds classify failures (checked before the built-in patterns).
 	ErrorKinds []ErrorKind `json:"errorKinds,omitempty"`
+	// Tokens reads token counts and cost from the event stream for statistics.
+	Tokens *TokenSpec `json:"tokens,omitempty"`
+}
+
+// TokenSpec picks token counts (dotted paths) from matching events; Sum adds
+// up every match, otherwise the last match wins.
+type TokenSpec struct {
+	TypeField string   `json:"typeField"`
+	Types     []string `json:"types"`
+	Input     string   `json:"input,omitempty"`
+	Cached    string   `json:"cached,omitempty"`
+	Output    string   `json:"output,omitempty"`
+	Cost      string   `json:"cost,omitempty"` // USD
+	Sum       bool     `json:"sum,omitempty"`
 }
 
 // EventField selects a value from events whose TypeField equals Type (any event if Type is empty).
@@ -112,6 +133,9 @@ type VersionSpec struct {
 	// silently use the default home, so profiles are refused.
 	Min        string `json:"min,omitempty"`
 	NpmPackage string `json:"npmPackage,omitempty"` // for the opt-in latest-version lookup
+	// UpdateArgs run the CLI's own updater; without them an npm-installed CLI
+	// is updated with `npm install -g <npmPackage>@latest`.
+	UpdateArgs []string `json:"updateArgs,omitempty"`
 }
 
 // ModelsCache reads model suggestions from the CLI's own cache file in the profile home.

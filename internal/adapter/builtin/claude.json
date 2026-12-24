@@ -11,7 +11,7 @@
   "sharedAssets": ["CLAUDE.md", "skills", "agents", "commands"],
   "neverShare": [".credentials.json", ".claude.json", "settings.json", "projects", "sessions", "history.jsonl", "statsig", "todos"],
   "accountInfo": { "kind": "claude-config", "file": ".claude.json" },
-  "version": { "args": ["--version"], "npmPackage": "@anthropic-ai/claude-code" },
+  "version": { "args": ["--version"], "npmPackage": "@anthropic-ai/claude-code", "updateArgs": ["update"] },
   "exec": {
     "args": ["-p", "--output-format", "stream-json", "--verbose"],
     "sandboxModeArgs": {
@@ -20,6 +20,8 @@
     },
     "modelArgs": ["--model", "{model}"],
     "effortArgs": ["--effort", "{effort}"],
+    "instructionsArgs": ["--append-system-prompt-file", "{instructionsFile}"],
+    "mcpConfigArgs": ["--mcp-config", "{mcpConfigFile}"],
     "promptArgs": [],
     "resume": {
       "args": ["-p", "--output-format", "stream-json", "--verbose", "--resume", "{session}"],
@@ -29,6 +31,8 @@
       },
       "modelArgs": ["--model", "{model}"],
       "effortArgs": ["--effort", "{effort}"],
+      "instructionsArgs": ["--append-system-prompt-file", "{instructionsFile}"],
+      "mcpConfigArgs": ["--mcp-config", "{mcpConfigFile}"],
       "promptArgs": []
     },
     "sandboxes": ["read-only", "workspace-write"],
@@ -39,6 +43,10 @@
     "sessionEvent": { "typeField": "type", "type": "system", "path": "session_id" },
     "errorEvents": { "typeField": "type", "types": ["result", "error"], "messagePaths": ["result", "error.message", "message"] },
     "lastMessage": { "typeField": "type", "types": ["result"], "path": "result" },
-    "usageEvent": { "typeField": "type", "type": "rate_limit_event", "path": "rate_limit_info", "kind": "claude-rate-limit" }
+    "usageEvent": { "typeField": "type", "type": "rate_limit_event", "path": "rate_limit_info", "kind": "claude-rate-limit" },
+    "tokens": {
+      "typeField": "type", "types": ["result"],
+      "input": "usage.input_tokens", "cached": "usage.cache_read_input_tokens", "output": "usage.output_tokens", "cost": "total_cost_usd"
+    }
   }
 }

@@ -22,8 +22,15 @@ export default {
         <label>${esc(t('run.effort'))}<input name="effort" list="runEfforts" autocomplete="off"><datalist id="runEfforts"></datalist></label>
         <label>${esc(t('run.timeout'))}<input name="timeoutMin" type="number" min="1" max="1440"></label>
         <label>${esc(t('run.retries'))}<input name="retries" type="number" min="0" max="3" value="0"></label>
+        <label class="check span2" id="runWorktreeWrap"><input type="checkbox" name="worktree"> ${esc(t('run.worktree'))}</label>
+        <label class="check span2" id="runWaitWrap" hidden><input type="checkbox" name="waitCooldown"> ${esc(t('run.waitCooldown'))}</label>
         <label class="check span2" id="runIgnoreWrap" hidden><input type="checkbox" name="ignoreCooldown"> ${esc(t('run.ignoreCooldown'))}</label>
       </div>
+      <details class="advanced" id="runAdvanced"><summary>${esc(t('run.advanced'))}</summary>
+        <label>${esc(t('run.instructions'))}<textarea name="instructions" rows="4" maxlength="65536"></textarea></label>
+        <p class="muted small">${esc(t('run.instructionsHint'))}</p>
+        <fieldset class="mcp-pick"><legend>${esc(t('run.mcp'))}</legend><div id="runMcp" class="row wrap gap"></div></fieldset>
+      </details>
       <div class="row between prompt-head">
         <label for="runPrompt">${esc(t('run.prompt'))}</label>
         <div class="row">
@@ -39,6 +46,14 @@ export default {
     const sel = $('#runProfile', root);
 
     let modelsFor = '';
+    let presets = [];
+    const renderMcp = (x) => {
+      const box = $('#runMcp', root);
+      const checked = new Set([...box.querySelectorAll('input:checked')].map((i) => i.value));
+      if (!(x?.exec?.mcpConfigArgs || []).length) box.innerHTML = `<span class="muted small">${esc(t('run.mcpUnsupported'))}</span>`;
+      else if (!presets.length) box.innerHTML = `<span class="muted small">${esc(t('run.mcpNone'))} <a href="#/settings">→</a></span>`;
+      else box.innerHTML = presets.map((n) => `<label class="check"><input type="checkbox" value="${esc(n)}" ${checked.has(n) ? 'checked' : ''}> ${esc(n)}</label>`).join('');
+    };
     const updateSandboxes = () => {
       const tool = (sel.value || '').split('/')[0];
       const x = store.tools.find((a) => a.name === tool);
@@ -50,6 +65,8 @@ export default {
       form.effort.placeholder = p?.defaultEffort || t('pr.toolDefault');
       form.effort.disabled = !(x?.exec?.effortArgs || []).length;
       $('#runIgnoreWrap', root).hidden = !p?.cooldown;
+      $('#runWaitWrap', root).hidden = !p?.cooldown;
+      renderMcp(x);
       if (tool && tool !== modelsFor) {
         modelsFor = tool;
         api('GET', '/api/models?tool=' + encodeURIComponent(tool)).then((m) => {
@@ -65,7 +82,8 @@ export default {
     };
 
     const fill = async () => {
-      await loadProfiles();
+      const [, st] = await Promise.all([loadProfiles(), api('GET', '/api/settings').catch(() => ({}))]);
+      presets = Object.keys(st.mcpPresets || {}).sort();
       const runnable = store.profiles.filter((p) => p.canExec && p.exists);
       if (!runnable.length) { form.innerHTML = `<p class="muted">${esc(t('run.noProfiles'))}</p>`; return; }
       sel.innerHTML = runnable.map((p) => {
@@ -94,7 +112,15 @@ export default {
         if (tk.retries) form.retries.value = tk.retries;
         if (tk.timeoutSec) form.timeoutMin.value = Math.round(tk.timeoutSec / 60);
         if (fromId) form.prompt.value = d.prompt;
+        if (d.instructions) form.instructions.value = d.instructions;
+        if (tk.workspace?.mode === 'worktree') form.worktree.checked = true;
+        for (const n of tk.mcpServers || []) {
+          const box = $(`#runMcp input[value="${CSS.escape(n)}"]`, root);
+          if (box) box.checked = true;
+        }
+        if (d.instructions || (tk.mcpServers || []).length) $('#runAdvanced', root).open = true;
         if (resumeId) {
+          form.worktree.disabled = true;
           const b = $('#resumeBanner', root);
           b.classList.remove('hidden');
           b.innerHTML = `${esc(t('run.resume', { id: tk.id, p: profileKey(tk) }))} <a href="#/run">${esc(t('run.cancelResume'))}</a>`;
@@ -145,13 +171,16 @@ export default {
       guarded(async () => {
         const common = { model: form.model.value, effort: form.effort.disabled ? '' : form.effort.value,
           retries: Number(form.retries.value) || 0, ignoreCooldown: form.ignoreCooldown.checked,
+          waitCooldown: form.waitCooldown.checked && !form.ignoreCooldown.checked,
+          instructions: form.instructions.value.trim(),
+          mcpServers: [...root.querySelectorAll('#runMcp input:checked')].map((i) => i.value),
           timeoutSec: (Number(form.timeoutMin.value) || 0) * 60, prompt: form.prompt.value };
         const body = resumeId
           ? { resumeTask: resumeId, ...common }
-          : { tool, profile, cwd: $('#runCwd', root).value, sandbox: $('#runSandbox', root).value, ...common };
+          : { tool, profile, cwd: $('#runCwd', root).value, sandbox: $('#runSandbox', root).value, worktree: form.worktree.checked, ...common };
         const tk = await api('POST', '/api/tasks', body);
         if (!resumeId) localStorage.setItem('aipLastCwd', body.cwd);
-        toast(t('run.started') + ': ' + tk.id);
+        toast((tk.notBefore ? t('run.queued') : t('run.started')) + ': ' + tk.id);
         location.hash = '#/tasks/' + tk.id;
       }).finally(() => { btn.disabled = false; });
     });

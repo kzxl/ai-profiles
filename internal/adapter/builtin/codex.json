@@ -19,7 +19,7 @@
   "neverShare": ["auth.json", "config.toml", "sessions", "history.jsonl", "session_index.jsonl", "*.sqlite"],
   "accountInfo": { "kind": "codex-auth-json", "file": "auth.json" },
   "usage": { "kind": "codex-rollout" },
-  "version": { "args": ["--version"], "npmPackage": "@openai/codex" },
+  "version": { "args": ["--version"], "npmPackage": "@openai/codex", "updateArgs": ["update"] },
   "modelsCache": {
     "file": "models_cache.json", "path": "models", "idField": "slug",
     "hideField": "visibility", "hideValue": "hide",
@@ -46,6 +46,10 @@
       "typeField": "type",
       "types": ["turn.failed", "error"],
       "messagePaths": ["error.message", "message"]
+    },
+    "tokens": {
+      "typeField": "type", "types": ["turn.completed"], "sum": true,
+      "input": "usage.input_tokens", "cached": "usage.cached_input_tokens", "output": "usage.output_tokens"
     }
   }
 }

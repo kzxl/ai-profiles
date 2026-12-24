@@ -1,4 +1,4 @@
-import { $, api, copy, duration, enc, esc, fmtTime, guarded, isActive, kindLabel, modal, on, profileKey, sourceLabel, statusBadge, store, stream, toast, loadProfiles } from '../core.js';
+import { $, api, confirmDialog, copy, duration, enc, esc, fmtTime, guarded, isActive, kindLabel, modal, on, profileKey, sourceLabel, statusBadge, store, stream, toast, loadProfiles } from '../core.js';
 import { t } from '../i18n.js';
 import { markdown } from '../markdown.js';
 import { Timeline } from '../timeline.js';
@@ -76,18 +76,24 @@ export default {
         tk.errorKind && [t('tk.meta.kind'), `<span class="s-failed">${esc(kindLabel(tk.errorKind))}</span>`],
         tk.retryAt && [t('tk.meta.retryAt'), esc(fmtTime(tk.retryAt))],
         tk.attempts > 1 && [t('tk.meta.attempts'), esc(tk.attempts)],
+        tk.notBefore && isActive(tk.status) && [t('tk.meta.notBefore'), esc(fmtTime(tk.notBefore))],
+        tk.workspace && [t('tk.meta.workspace'), wsLabel(tk.workspace)],
+        tk.tokens && [t('tk.meta.tokens'), esc(tokensLabel(tk.tokens))],
+        (tk.mcpServers || []).length && [t('tk.meta.mcp'), esc(tk.mcpServers.join(', '))],
         tk.resumeOf && [t('tk.meta.resumeOf'), `<a href="#/tasks/${esc(tk.resumeOf)}">${esc(tk.resumeOf)}</a>`],
         tk.sessionId && [t('tk.meta.session'), `<code class="small">${esc(tk.sessionId)}</code>`],
       ].filter(Boolean);
-      const tabs = ['result', 'timeline', 'prompt', 'raw'];
-      const tabLabel = { result: t('tk.result'), timeline: t('tk.timeline'), prompt: t('tk.promptTab'), raw: t('tk.raw') };
+      const tabs = ['result', 'timeline', ...(tk.workspace ? ['changes'] : []), 'prompt', 'raw'];
+      if (!tabs.includes(tab)) tab = 'result';
+      const nFiles = tk.changes?.files?.length || 0;
+      const tabLabel = { result: t('tk.result'), timeline: t('tk.timeline'), changes: t('tk.changes') + (nFiles ? ` (${nFiles})` : ''), prompt: t('tk.promptTab'), raw: t('tk.raw') };
       el('detail').innerHTML = `
         <div class="detail-head">
           <div><div class="row">${statusBadge(tk.status)} <b>${esc(profileKey(tk))}</b> <span class="muted small">${esc(fmtTime(tk.created))}</span></div>
             <div class="muted small mono">${esc(tk.id)}</div></div>
           <div class="actions">
             ${isActive(tk.status) ? `<button class="small danger" data-act="cancel">${esc(t('tk.cancel'))}</button>` : ''}
-            ${tk.sessionId && !isActive(tk.status) ? `<a class="btn small" href="#/run?resume=${enc(tk.id)}">${esc(t('tk.continue'))}</a>` : ''}
+            ${tk.sessionId && !isActive(tk.status) && !(tk.workspace?.mode === 'worktree' && tk.workspace.state) ? `<a class="btn small" href="#/run?resume=${enc(tk.id)}">${esc(t('tk.continue'))}</a>` : ''}
             ${!isActive(tk.status) ? `<button class="small ghost" data-act="rerun">${esc(t('tk.rerun'))}</button>` : ''}
             <a class="btn small ghost" href="#/run?from=${enc(tk.id)}">${esc(t('tk.edit'))}</a>
             <button class="small ghost" data-act="copyId">${esc(t('tk.copyId'))}</button>
@@ -112,12 +118,33 @@ export default {
           : `<p class="muted">${esc(isActive(tk.status) ? t('tk.runningResult') : t('tk.noResult'))}</p>${isActive(tk.status) ? detail.timeline.render() : ''}`;
       } else if (tab === 'timeline') {
         body.innerHTML = detail.timeline.render();
+      } else if (tab === 'changes') {
+        body.innerHTML = changesHtml(tk, detail.patch);
+        if (detail.patch === undefined && tk.changes?.files?.length && !isActive(tk.status)) loadPatch();
       } else if (tab === 'prompt') {
-        body.innerHTML = `<div class="row end"><button class="small ghost" data-act="copyPrompt">${esc(t('common.copy'))}</button></div><pre>${esc(detail.prompt ?? '')}</pre>`;
+        body.innerHTML = `<div class="row end"><button class="small ghost" data-act="copyPrompt">${esc(t('common.copy'))}</button></div>
+          ${detail.instructions ? `<h4>${esc(t('tk.instructions'))}</h4><pre>${esc(detail.instructions)}</pre><h4>${esc(t('tk.promptTab'))}</h4>` : ''}<pre>${esc(detail.prompt ?? '')}</pre>`;
       } else {
         body.innerHTML = `<h4>${esc(t('tk.events'))} (${detail.raw.length})</h4><pre class="raw">${esc(detail.raw.slice(-300).join('\n')) || esc(t('tk.noEvents'))}</pre>
           ${detail.stderr ? `<h4>${esc(t('tk.stderr'))}</h4><pre class="raw">${esc(detail.stderr)}</pre>` : ''}`;
       }
+    };
+    const loadPatch = () => {
+      const d = detail;
+      d.patch = null;
+      api('GET', `/api/tasks/${enc(d.task.id)}/patch`)
+        .then((r) => { d.patch = r.patch || ''; })
+        .catch(() => { d.patch = ''; })
+        .finally(() => { if (detail === d && tab === 'changes') renderTab(); });
+    };
+    const wsAction = async (act, tk) => {
+      const ws = tk.workspace;
+      const repo = `<code>${esc(ws.repo)}</code>`;
+      const msg = { apply: t('tk.applyConfirm', { repo }), discard: t('tk.discardConfirm', { b: `<code>${esc(ws.branch)}</code>` }), revert: t('tk.revertConfirm', { repo }) }[act];
+      if (!(await confirmDialog(t('tk.' + act), msg, { danger: act !== 'apply', okLabel: t('tk.' + act) }))) return;
+      const n = await api('POST', `/api/tasks/${enc(tk.id)}/${act}`);
+      if (detail?.task.id === tk.id) { detail.task = n; renderDetail(); }
+      toast(t({ apply: 'tk.applied', discard: 'tk.discarded', revert: 'tk.reverted' }[act]));
     };
     const scheduleTab = () => {
       if (rafPending) return;
@@ -139,7 +166,7 @@ export default {
         const d = await api('GET', `/api/tasks/${enc(id)}?events=1`);
         if (selected !== id) return;
         timeline = new Timeline(d.task.format);
-        detail = { task: d.task, prompt: d.prompt, stderr: d.stderr, timeline, raw };
+        detail = { task: d.task, prompt: d.prompt, instructions: d.instructions, stderr: d.stderr, timeline, raw };
         renderDetail();
         stopStream = stream(`/api/tasks/${enc(id)}/stream?offset=0`, {
           task: (tk) => {
@@ -157,7 +184,7 @@ export default {
           },
           end: async () => {
             const d2 = await api('GET', `/api/tasks/${enc(id)}?events=1`).catch(() => null);
-            if (d2 && detail && selected === id) { detail.stderr = d2.stderr; detail.task = d2.task; renderDetail(); }
+            if (d2 && detail && selected === id) { detail.stderr = d2.stderr; detail.task = d2.task; detail.patch = undefined; renderDetail(); }
           },
         });
       });
@@ -198,6 +225,8 @@ export default {
         case 'copyId': copy(tk.id); break;
         case 'copyResult': copy(tk.lastMessage); break;
         case 'copyPrompt': copy(detail.prompt || ''); break;
+        case 'copyPatch': copy(detail.patch || ''); break;
+        case 'apply': case 'discard': case 'revert': guarded(() => wsAction(b.dataset.act, tk)); break;
       }
     });
     el('pruneBtn').addEventListener('click', () => pruneModal(loadList));
@@ -210,6 +239,66 @@ export default {
     return () => { off(); stopStream?.(); this.update = null; };
   },
 };
+
+const fmtNum = (n) => Number(n || 0).toLocaleString();
+
+function tokensLabel(x) {
+  let s = t('tk.tokens', { in: fmtNum(x.input), out: fmtNum(x.output) });
+  if (x.cached) s += ` (${fmtNum(x.cached)} ${t('sx.cached')})`;
+  if (x.costUsd) s += ` · $${x.costUsd.toFixed(4)}`;
+  return s;
+}
+
+function wsLabel(ws) {
+  const mode = ws.mode === 'worktree' ? t('tk.ws.worktree', { b: ws.branch }) : t('tk.ws.inplace');
+  const state = ws.state ? t('tk.ws.state.' + ws.state) : '';
+  return `${esc(mode)}${state ? ` · <b>${esc(state)}</b>` : ''}`;
+}
+
+function changesHtml(tk, patch) {
+  const ws = tk.workspace, ch = tk.changes;
+  if (isActive(tk.status)) return `<p class="muted">${esc(t('tk.runningResult'))}</p>`;
+  const files = ch?.files || [];
+  const open = !ws.state;
+  const acts = [];
+  if (open && ws.mode === 'worktree') {
+    if (files.length) acts.push(`<button class="small" data-act="apply">${esc(t('tk.apply'))}</button>`);
+    acts.push(`<button class="small ghost danger" data-act="discard">${esc(t('tk.discard'))}</button>`);
+  } else if (open && files.length) {
+    acts.push(`<button class="small ghost danger" data-act="revert">${esc(t('tk.revert'))}</button>`);
+  }
+  if (patch) acts.push(`<button class="small ghost" data-act="copyPatch">${esc(t('common.copy'))}</button>`);
+  const state = ws.state ? t('tk.ws.state.' + ws.state) : (ws.mode === 'worktree' ? t('tk.ws.pending') : '');
+  const head = `<div class="row between wrap gap changes-head">
+    <div><b>${esc(files.length ? t('tk.changesSummary', { n: files.length, a: ch.added, d: ch.deleted }) : t('tk.noChanges'))}</b>
+      <div class="muted small"><code>${esc(ws.repo)}</code>${ws.path && open ? ` · <code>${esc(ws.path)}</code>` : ''}${state ? ' · ' + esc(state) : ''}</div></div>
+    <div class="row gap">${acts.join('')}</div></div>`;
+  if (!files.length) return head;
+  const list = `<table class="plain changes-files">${files.map((f) => `<tr>
+    <td><span class="fstat fstat-${esc(f.status)}">${esc(f.status)}</span></td><td class="mono small">${esc(f.path)}</td>
+    <td class="nowrap small">${f.binary ? esc(t('tk.binary')) : `<span class="d-add">+${f.added}</span> <span class="d-del">−${f.deleted}</span>`}</td></tr>`).join('')}</table>`;
+  let diff = '';
+  if (ch.truncated) diff = `<p class="muted">${esc(t('tk.patchTruncated', { b: ws.branch || '-' }))}</p>`;
+  else if (patch === null || patch === undefined) diff = `<p class="muted">${esc(t('common.loading'))}</p>`;
+  else if (patch) diff = diffHtml(patch);
+  return head + list + diff;
+}
+
+const MAX_DIFF_LINES = 4000;
+function diffHtml(patch) {
+  const lines = patch.split('\n');
+  const out = lines.slice(0, MAX_DIFF_LINES).map((l) => {
+    let c = '';
+    if (l.startsWith('diff --git')) c = 'd-file';
+    else if (l.startsWith('+++') || l.startsWith('---') || l.startsWith('index ') || /^(new|deleted) file mode/.test(l)) c = 'd-meta';
+    else if (l.startsWith('@@')) c = 'd-hunk';
+    else if (l.startsWith('+')) c = 'd-add';
+    else if (l.startsWith('-')) c = 'd-del';
+    return `<span class="${c}">${esc(l)}</span>`;
+  });
+  if (lines.length > MAX_DIFF_LINES) out.push(`<span class="d-meta">… ${lines.length - MAX_DIFF_LINES} more lines</span>`);
+  return `<pre class="diff">${out.join('\n')}</pre>`;
+}
 
 export function pruneModal(after) {
   modal({

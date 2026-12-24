@@ -10,7 +10,7 @@ func TestBuiltinsParse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"codex", "claude", "grok", "opencode", "gemini"} {
+	for _, name := range []string{"codex", "claude", "grok", "opencode", "gemini", "qwen"} {
 		a, err := r.Get(name)
 		if err != nil {
 			t.Fatal(err)

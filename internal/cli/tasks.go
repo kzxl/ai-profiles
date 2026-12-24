@@ -4,6 +4,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
+	"slices"
+	"strconv"
 	"strings"
 
 	"aip/internal/task"
@@ -11,8 +14,15 @@ import (
 
 func init() {
 	g := "Tasks (for agents/orchestrators)"
-	Register(&Command{Name: "exec", Group: g, Args: "<tool> <name> [--cwd dir] [--sandbox s] [--model m] [--effort e] [--retries n] [--timeout sec] [--ignore-cooldown] [prompt...|-]",
-		Summary: "run one headless task, print the result as JSON", Run: cmdExec})
+	Register(&Command{Name: "exec", Group: g, Args: "<tool> <name> [flags] [prompt...|-]",
+		Summary: "run one headless task, print the result as JSON\n" +
+			"      flags: --cwd dir --sandbox s --model m --effort e --worktree --instructions s|@file --mcp a,b\n" +
+			"             --retries n --timeout sec --wait-cooldown | --ignore-cooldown", Run: cmdExec})
+	Register(&Command{Name: "changes", Group: g, Args: "<id> [--patch]", Summary: "files a task changed (and the diff)", Run: cmdChanges})
+	Register(&Command{Name: "apply", Group: g, Args: "<id>", Summary: "apply a worktree task's changes to the repository, remove the worktree", Run: cmdApply})
+	Register(&Command{Name: "discard", Group: g, Args: "<id>", Summary: "delete a worktree task's worktree and branch", Run: cmdDiscard})
+	Register(&Command{Name: "revert", Group: g, Args: "<id>", Summary: "undo an in-place task's recorded changes", Run: cmdRevert})
+	Register(&Command{Name: "stats", Group: g, Args: "[--days 30] [--json]", Summary: "tasks, tokens and cost per profile", Run: cmdStats})
 	Register(&Command{Name: "tasks", Group: g, Args: "[--profile p] [--status s] [--limit n] [--json]", Summary: "recent tasks", Run: cmdTasks})
 	Register(&Command{Name: "task", Group: g, Args: "<id> [--events n]", Summary: "task details as JSON", Run: cmdTask})
 	Register(&Command{Name: "cancel", Group: g, Args: "<id>", Summary: "cancel a running task", Run: cmdCancel})
@@ -55,6 +65,10 @@ func cmdExec(env *Env, args []string) error {
 	retries := fs.Int("retries", 0, "")
 	timeout := fs.Int("timeout", 0, "")
 	ignore := fs.Bool("ignore-cooldown", false, "")
+	waitCD := fs.Bool("wait-cooldown", false, "")
+	worktree := fs.Bool("worktree", false, "")
+	instr := fs.String("instructions", "", "")
+	mcp := fs.String("mcp", "", "")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -66,9 +80,155 @@ func cmdExec(env *Env, args []string) error {
 	if err != nil {
 		return err
 	}
+	instructions, err := readArgOrFile(*instr)
+	if err != nil {
+		return err
+	}
 	return env.finishTask(env.Svc.StartTask(task.Request{Tool: pos[0], Profile: pos[1], Prompt: prompt, Cwd: *cwd,
-		Sandbox: *sandbox, Model: *model, Effort: *effort, Retries: *retries, IgnoreCooldown: *ignore,
-		TimeoutSec: *timeout, Source: "cli"}, true))
+		Sandbox: *sandbox, Model: *model, Effort: *effort, Retries: *retries, IgnoreCooldown: *ignore, WaitCooldown: *waitCD,
+		Worktree: *worktree, Instructions: instructions, MCPServers: splitTags(*mcp), TimeoutSec: *timeout, Source: "cli"}, true))
+}
+
+// readArgOrFile returns s, or the contents of the file when s is "@path".
+func readArgOrFile(s string) (string, error) {
+	if path, ok := strings.CutPrefix(s, "@"); ok {
+		data, err := os.ReadFile(path)
+		return string(data), err
+	}
+	return s, nil
+}
+
+func cmdChanges(env *Env, args []string) error {
+	fs := flag.NewFlagSet("changes", flag.ContinueOnError)
+	withPatch := fs.Bool("patch", false, "")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := need(pos, 1, "changes <id> [--patch]"); err != nil {
+		return err
+	}
+	t, err := env.Svc.Task(pos[0])
+	if err != nil {
+		return err
+	}
+	if *withPatch {
+		p, err := env.Svc.TaskPatch(t.ID)
+		if err == nil {
+			_, err = io.WriteString(env.Stdout, p)
+		}
+		return err
+	}
+	if ws := t.Workspace; ws != nil {
+		state := ws.State
+		if state == "" {
+			state = "pending"
+		}
+		fmt.Fprintf(env.Stdout, "%s · %s · %s", ws.Mode, ws.Repo, state)
+		if ws.Branch != "" {
+			fmt.Fprintf(env.Stdout, " · branch %s", ws.Branch)
+		}
+		fmt.Fprintln(env.Stdout)
+	}
+	if t.Changes == nil || len(t.Changes.Files) == 0 {
+		fmt.Fprintln(env.Stdout, "no recorded changes")
+		return nil
+	}
+	var rows [][]string
+	for _, f := range t.Changes.Files {
+		stat := fmt.Sprintf("+%d -%d", f.Added, f.Deleted)
+		if f.Binary {
+			stat = "binary"
+		}
+		rows = append(rows, []string{f.Status, stat, f.Path})
+	}
+	table(env.Stdout, "ST\tLINES\tPATH", rows)
+	fmt.Fprintf(env.Stdout, "%d file(s), +%d -%d\n", len(t.Changes.Files), t.Changes.Added, t.Changes.Deleted)
+	return nil
+}
+
+func cmdApply(env *Env, args []string) error {
+	if err := need(args, 1, "apply <id>"); err != nil {
+		return err
+	}
+	t, err := env.Svc.ApplyTaskChanges(args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "Applied the changes of %s to %s and removed its worktree.\n", t.ID, t.Workspace.Repo)
+	return nil
+}
+
+func cmdDiscard(env *Env, args []string) error {
+	if err := need(args, 1, "discard <id>"); err != nil {
+		return err
+	}
+	t, err := env.Svc.DiscardTaskChanges(args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "Removed the worktree and branch of %s.\n", t.ID)
+	return nil
+}
+
+func cmdRevert(env *Env, args []string) error {
+	if err := need(args, 1, "revert <id>"); err != nil {
+		return err
+	}
+	t, err := env.Svc.RevertTaskChanges(args[0])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(env.Stdout, "Reverted the changes of %s in %s.\n", t.ID, t.Workspace.Repo)
+	return nil
+}
+
+func cmdStats(env *Env, args []string) error {
+	fs := flag.NewFlagSet("stats", flag.ContinueOnError)
+	days := fs.Int("days", 30, "")
+	asJSON := fs.Bool("json", false, "")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	rows, err := env.Svc.StatsHistory(*days)
+	if err != nil || *asJSON {
+		if err == nil {
+			err = printJSON(env.Stdout, rows)
+		}
+		return err
+	}
+	type agg struct {
+		tasks, ok, fail, limited int
+		in, out                  int64
+		cost                     float64
+	}
+	byProfile := map[string]*agg{}
+	var keys []string
+	for _, r := range rows {
+		a := byProfile[r.Profile]
+		if a == nil {
+			a = &agg{}
+			byProfile[r.Profile] = a
+			keys = append(keys, r.Profile)
+		}
+		a.tasks += r.Tasks
+		a.ok += r.Succeeded
+		a.fail += r.Failed
+		a.limited += r.Limited
+		a.in += r.Input
+		a.out += r.Output
+		a.cost += r.CostUSD
+	}
+	slices.Sort(keys)
+	var out [][]string
+	for _, k := range keys {
+		a := byProfile[k]
+		out = append(out, []string{k, strconv.Itoa(a.tasks), strconv.Itoa(a.ok), strconv.Itoa(a.fail), strconv.Itoa(a.limited),
+			strconv.FormatInt(a.in, 10), strconv.FormatInt(a.out, 10), fmt.Sprintf("%.4f", a.cost)})
+	}
+	table(env.Stdout, "PROFILE\tTASKS\tOK\tFAILED\tLIMITED\tTOKENS IN\tTOKENS OUT\tCOST USD", out)
+	fmt.Fprintf(env.Stdout, "last %d day(s)\n", *days)
+	return nil
 }
 
 func cmdResume(env *Env, args []string) error {
@@ -77,6 +237,7 @@ func cmdResume(env *Env, args []string) error {
 	effort := fs.String("effort", "", "")
 	timeout := fs.Int("timeout", 0, "")
 	ignore := fs.Bool("ignore-cooldown", false, "")
+	waitCD := fs.Bool("wait-cooldown", false, "")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -89,7 +250,7 @@ func cmdResume(env *Env, args []string) error {
 		return err
 	}
 	return env.finishTask(env.Svc.StartTask(task.Request{ResumeTask: pos[0], Prompt: prompt, Model: *model, Effort: *effort,
-		IgnoreCooldown: *ignore, TimeoutSec: *timeout, Source: "cli"}, true))
+		IgnoreCooldown: *ignore, WaitCooldown: *waitCD, TimeoutSec: *timeout, Source: "cli"}, true))
 }
 
 func cmdRerun(env *Env, args []string) error {

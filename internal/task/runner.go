@@ -25,6 +25,9 @@ const (
 	// maxRetryDelay bounds automatic same-profile retries; longer limits are
 	// usage windows, reported to the caller as a cooldown instead.
 	maxRetryDelay = 2 * time.Minute
+	// MaxCooldownWait bounds how long WaitCooldown may queue a task.
+	MaxCooldownWait = 6 * time.Hour
+	maxInstructions = 64 << 10
 )
 
 // Default cooldowns when the tool does not say when it can be used again.
@@ -37,6 +40,7 @@ var defaultCooldown = map[string]time.Duration{
 type Defaults struct {
 	TimeoutSec int
 	Sandbox    string
+	MCPPresets map[string]map[string]any
 }
 
 // CooldownError reports that the tool recently said this profile hit a limit
@@ -65,15 +69,25 @@ func (e *CooldownError) Error() string {
 type Runner struct {
 	Profiles *profile.Manager
 	Defaults Defaults
+	// OnFinish is called with the final record of every task this runner ran.
+	OnFinish func(Task)
 }
 
 type Job struct {
-	Task    Task
-	adapter *adapter.Adapter
-	profile profile.Profile
-	prompt  string
-	session string
-	timeout time.Duration
+	Task         Task
+	adapter      *adapter.Adapter
+	profile      profile.Profile
+	prompt       string
+	instructions string
+	session      string
+	timeout      time.Duration
+}
+
+func (j *Job) spec() adapter.ExecArgs {
+	if j.session != "" {
+		return *j.adapter.Exec.Resume
+	}
+	return j.adapter.Exec.ExecArgs
 }
 
 // FromTask builds a request that repeats an earlier task.
@@ -86,8 +100,13 @@ func FromTask(id string) (Request, error) {
 	if err != nil {
 		return Request{}, err
 	}
-	return Request{Tool: t.Tool, Profile: t.Profile, Prompt: prompt, Cwd: t.Cwd, Sandbox: t.Sandbox,
-		Model: t.Model, Effort: t.Effort, TimeoutSec: t.TimeoutSec, Retries: t.Retries}, nil
+	req := Request{Tool: t.Tool, Profile: t.Profile, Prompt: prompt, Cwd: t.Cwd, Sandbox: t.Sandbox,
+		Model: t.Model, Effort: t.Effort, TimeoutSec: t.TimeoutSec, Retries: t.Retries,
+		Instructions: Instructions(id), MCPServers: t.MCPServers}
+	if ws := t.Workspace; ws != nil && ws.Mode == WorkspaceWorktree {
+		req.Worktree, req.Cwd = true, filepath.Join(ws.Repo, ws.Subdir)
+	}
+	return req, nil
 }
 
 // Prepare validates req and creates the queued task record.
@@ -96,11 +115,13 @@ func (r *Runner) Prepare(req Request) (*Job, error) {
 		return nil, errors.New("prompt is required")
 	}
 	var session string
+	var parent *Task
 	if req.ResumeTask != "" {
-		parent, err := Get(req.ResumeTask)
+		pt, err := Get(req.ResumeTask)
 		if err != nil {
 			return nil, err
 		}
+		parent = &pt
 		if parent.SessionID == "" {
 			return nil, fmt.Errorf("task %s has no session to resume", parent.ID)
 		}
@@ -137,9 +158,15 @@ func (r *Runner) Prepare(req Request) (*Job, error) {
 	if _, err := os.Stat(p.Home); err != nil {
 		return nil, fmt.Errorf("profile home %s does not exist", p.Home)
 	}
+	var notBefore *time.Time
 	if !req.IgnoreCooldown {
 		if cd := state.Load(p.Key()).Cooldown; cd.Active(time.Now()) {
-			return nil, &CooldownError{Tool: a.Name, Profile: p.Name, Cooldown: *cd, RetryAfterSec: cd.RetryAfter(time.Now())}
+			cerr := &CooldownError{Tool: a.Name, Profile: p.Name, Cooldown: *cd, RetryAfterSec: cd.RetryAfter(time.Now())}
+			if !req.WaitCooldown || cd.Until == nil || time.Until(*cd.Until) > MaxCooldownWait {
+				return nil, cerr
+			}
+			until := *cd.Until
+			notBefore = &until
 		}
 	}
 	if req.Cwd == "" {
@@ -185,6 +212,22 @@ func (r *Runner) Prepare(req Request) (*Job, error) {
 		}
 	}
 	req.Retries = min(max(req.Retries, 0), MaxRetries)
+	spec := a.Exec.ExecArgs
+	if session != "" {
+		spec = *a.Exec.Resume
+	}
+	if len(req.Instructions) > maxInstructions {
+		return nil, fmt.Errorf("instructions are too long (max %d KB)", maxInstructions>>10)
+	}
+	mcpConfig, err := r.mcpConfig(a, spec, req.MCPServers)
+	if err != nil {
+		return nil, err
+	}
+	ws, runCwd, err := planWorkspace(req, parent, req.Sandbox)
+	if err != nil {
+		return nil, err
+	}
+	req.Cwd = runCwd
 	exe, err := exec.LookPath(a.Executable)
 	if err != nil {
 		return nil, fmt.Errorf("%s not found on PATH", a.Executable)
@@ -200,10 +243,37 @@ func (r *Runner) Prepare(req Request) (*Job, error) {
 		timeout = time.Duration(req.TimeoutSec) * time.Second
 	}
 	t, err := create(req, a.Exec.EventFormat)
+	if err == nil && mcpConfig != nil {
+		err = os.WriteFile(filepath.Join(Dir(t.ID), fileMCP), mcpConfig, 0o600)
+	}
 	if err != nil {
 		return nil, err
 	}
-	return &Job{Task: t, adapter: a, profile: p, prompt: req.Prompt, session: session, timeout: timeout}, nil
+	t.Workspace, t.NotBefore = ws, notBefore
+	if err := save(t); err != nil {
+		return nil, err
+	}
+	return &Job{Task: t, adapter: a, profile: p, prompt: req.Prompt, instructions: strings.TrimSpace(req.Instructions),
+		session: session, timeout: timeout}, nil
+}
+
+// mcpConfig builds the --mcp-config file for the requested presets.
+func (r *Runner) mcpConfig(a *adapter.Adapter, spec adapter.ExecArgs, names []string) ([]byte, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	if len(spec.MCPConfigArgs) == 0 {
+		return nil, fmt.Errorf("tool %s does not support per-task MCP servers", a.Name)
+	}
+	servers := map[string]any{}
+	for _, n := range names {
+		p, ok := r.Defaults.MCPPresets[n]
+		if !ok {
+			return nil, fmt.Errorf("unknown MCP preset %q (define presets in Settings)", n)
+		}
+		servers[n] = p
+	}
+	return json.MarshalIndent(map[string]any{"mcpServers": servers}, "", "  ")
 }
 
 func expand(args []string, vars map[string]string) []string {
@@ -218,16 +288,20 @@ func expand(args []string, vars map[string]string) []string {
 }
 
 func (j *Job) args() []string {
-	spec := j.adapter.Exec.ExecArgs
-	if j.session != "" {
-		spec = *j.adapter.Exec.Resume
-	}
+	spec := j.spec()
 	dir := Dir(j.Task.ID)
 	vars := map[string]string{
 		"cwd": j.Task.Cwd, "output": filepath.Join(dir, fileLast), "promptFile": filepath.Join(dir, filePrompt),
 		"sandbox": j.Task.Sandbox, "model": j.Task.Model, "effort": j.Task.Effort, "session": j.session,
+		"instructionsFile": filepath.Join(dir, fileInstr), "instructions": j.instructions, "mcpConfigFile": filepath.Join(dir, fileMCP),
 	}
 	args := expand(spec.Args, vars)
+	if j.instructions != "" && len(spec.InstructionsArgs) > 0 {
+		args = append(args, expand(spec.InstructionsArgs, vars)...)
+	}
+	if len(j.Task.MCPServers) > 0 {
+		args = append(args, expand(spec.MCPConfigArgs, vars)...)
+	}
 	if j.Task.Sandbox != "" {
 		if mode, ok := spec.SandboxModeArgs[j.Task.Sandbox]; ok {
 			args = append(args, expand(mode, vars)...)
@@ -307,12 +381,19 @@ func (r *Runner) Run(ctx context.Context, j *Job) Task {
 		if t.SessionID == "" {
 			t.SessionID = sessionID(t.ID, j.adapter.Exec.SessionEvent)
 		}
+		t.Tokens = eventTokens(t.ID, j.adapter.Exec.Tokens)
+		if err := captureChanges(&t); err != nil {
+			appendStderr(t.ID, "aip: could not record changes: "+err.Error())
+		}
 		j.writeLastMessage()
 		_ = save(t)
 		j.recordState(status, d)
 		final, gerr := Get(t.ID)
 		if gerr != nil {
-			return t
+			final = t
+		}
+		if r.OnFinish != nil {
+			r.OnFinish(final)
 		}
 		return final
 	}
@@ -342,11 +423,22 @@ func (r *Runner) Run(ctx context.Context, j *Job) Task {
 		return Failed, diagnosis{err: err, kind: KindOther}
 	}
 
+	if t.NotBefore != nil {
+		if wait := time.Until(*t.NotBefore); wait > 0 && !sleepCtx(ctx, wait) {
+			return finish(stopped(ctx.Err()))
+		}
+	}
 	slot, err := platform.AcquireSlot(ctx, j.profile.Key(), j.profile.Parallel(), nil)
 	if err != nil {
 		return finish(stopped(err))
 	}
 	defer slot.Release()
+
+	runDir, err := setupWorkspace(ctx, &t)
+	if err != nil {
+		return finish(Failed, diagnosis{err: err, kind: KindOther})
+	}
+	t.Cwd, j.Task = runDir, t
 
 	dir := Dir(t.ID)
 	events, err := os.Create(filepath.Join(dir, fileEvents))
@@ -375,10 +467,10 @@ func (r *Runner) Run(ctx context.Context, j *Job) Task {
 
 	for attempt := 1; ; attempt++ {
 		t.Attempts = attempt
-		cmd := exec.CommandContext(ctx, exe, args...)
+		cmd := platform.Command(ctx, exe, args...)
 		cmd.Dir = t.Cwd
 		cmd.Env = platform.MergeEnv(j.adapter.Env(j.profile.Home))
-		cmd.Stdin = strings.NewReader(j.prompt)
+		cmd.Stdin = strings.NewReader(j.stdin())
 		cmd.Stdout, cmd.Stderr = events, stderr
 		cmd.Cancel = func() error { return platform.KillTree(cmd.Process) }
 		cmd.WaitDelay = 5 * time.Second
@@ -414,6 +506,23 @@ func (r *Runner) Run(ctx context.Context, j *Job) Task {
 			return finish(stopped(err))
 		}
 	}
+}
+
+// stdin is the prompt, preceded by the instructions when the tool has no flag for them.
+func (j *Job) stdin() string {
+	if j.instructions == "" || len(j.spec().InstructionsArgs) > 0 {
+		return j.prompt
+	}
+	return "Instructions:\n" + j.instructions + "\n\n---\n\n" + j.prompt
+}
+
+func appendStderr(id, line string) {
+	f, err := os.OpenFile(filepath.Join(Dir(id), fileStderr), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	_, _ = f.WriteString("\n" + line + "\n")
 }
 
 // writeLastMessage fills last.txt from the event stream when the CLI could not write it.

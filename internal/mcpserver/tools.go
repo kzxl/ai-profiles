@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 
 	"aip/internal/app"
@@ -56,13 +57,22 @@ func init() {
 				}
 				if t.Exec != nil {
 					item["sandboxes"], item["resume"] = t.Exec.Sandboxes, t.Exec.Resume != nil
+					item["systemInstructions"] = len(t.Exec.InstructionsArgs) > 0
+					item["mcpServers"] = len(t.Exec.MCPConfigArgs) > 0
 					if m, err := svc.Models(t.Name); err == nil {
 						item["models"], item["efforts"] = m.Models, m.Efforts
 					}
 				}
 				out = append(out, item)
 			}
-			return out, nil
+			presets := []string{}
+			if st, err := svc.Settings(); err == nil {
+				for name := range st.MCPPresets {
+					presets = append(presets, name)
+				}
+			}
+			slices.Sort(presets)
+			return map[string]any{"tools": out, "mcpPresets": presets}, nil
 		},
 	})
 
@@ -109,19 +119,27 @@ func init() {
 			"Tasks per profile are limited by its maxParallel; extra tasks queue. Model/effort default to the profile's defaults. " +
 			"Set resumeTask to an earlier task id to continue its conversation (same profile; cwd/sandbox inherited). " +
 			"Failed tasks carry errorKind (rate_limited, out_of_credits, auth, timeout, error) and retryAt. " +
-			"A profile in cooldown is refused with retryAfterSec: wait, or pick another profile only if the user's routing allows it.",
+			"A profile in cooldown is refused with retryAfterSec: wait (or set waitCooldown to queue on the same profile), " +
+			"or pick another profile only if the user's routing allows it. " +
+			"worktree=true runs in a private git worktree so parallel tasks on one repo don't collide; the result carries " +
+			"changes (files, +/-); review with get_task_changes, then apply_task_changes or discard_task_changes. " +
+			"workspace-write tasks in a git repo also record their changes.",
 		Schema: obj(map[string]any{
-			"profile":    str("Profile name from list_profiles ('default' = the tool's normal login)"),
-			"prompt":     str("Instructions for the agent"),
-			"cwd":        str("Absolute working directory (optional when resumeTask is set)"),
-			"resumeTask": str("Continue the session of this earlier task id"),
-			"tool":       str("Tool name: codex (default), claude, grok, opencode, gemini"),
-			"sandbox":    str("read-only (default) or workspace-write"),
-			"model":      str("Optional model override (see list_tools)"),
-			"effort":     str("Optional reasoning effort, e.g. low | medium | high (see list_tools)"),
-			"retries":    num("Retry on the same profile after a short transient rate limit (0-3, default 0)"),
-			"timeoutSec": num("Kill the task after this many seconds (default 3600)"),
-			"waitSec":    num("Seconds to wait for completion before returning (0 = return immediately)"),
+			"worktree":     map[string]any{"type": "boolean", "description": "Run in a private git worktree of cwd's repository"},
+			"waitCooldown": map[string]any{"type": "boolean", "description": "If the profile is in cooldown, queue until it ends (max 6h) instead of failing"},
+			"instructions": str("Extra system instructions for this task (role, constraints, output format)"),
+			"mcpServers":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "MCP presets to enable (names from list_tools.mcpPresets; tools with mcpServers support only)"},
+			"profile":      str("Profile name from list_profiles ('default' = the tool's normal login)"),
+			"prompt":       str("Instructions for the agent"),
+			"cwd":          str("Absolute working directory (optional when resumeTask is set)"),
+			"resumeTask":   str("Continue the session of this earlier task id"),
+			"tool":         str("Tool name: codex (default), claude, grok, opencode, gemini"),
+			"sandbox":      str("read-only (default) or workspace-write"),
+			"model":        str("Optional model override (see list_tools)"),
+			"effort":       str("Optional reasoning effort, e.g. low | medium | high (see list_tools)"),
+			"retries":      num("Retry on the same profile after a short transient rate limit (0-3, default 0)"),
+			"timeoutSec":   num("Kill the task after this many seconds (default 3600)"),
+			"waitSec":      num("Seconds to wait for completion before returning (0 = return immediately)"),
 		}, "prompt"),
 		Handler: func(ctx context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
 			a, err := decode[struct {
@@ -190,6 +208,65 @@ func init() {
 			}
 			return svc.Tasks(task.Filter{Tool: a.Tool, Profile: a.Profile, Status: task.Status(a.Status),
 				Query: a.Query, Source: a.Source, Limit: a.Limit})
+		},
+	})
+
+	Register(Tool{
+		Name:        "get_task_changes",
+		Description: "Get the files changed by a task and its unified diff (worktree or workspace-write tasks in a git repository).",
+		Schema:      obj(map[string]any{"id": str("Task id"), "maxBytes": num("Truncate the patch (default 200000)")}, "id"),
+		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct {
+				ID       string `json:"id"`
+				MaxBytes int    `json:"maxBytes"`
+			}](raw)
+			if err != nil {
+				return nil, err
+			}
+			t, err := svc.Task(a.ID)
+			if err != nil {
+				return nil, err
+			}
+			patch, err := svc.TaskPatch(a.ID)
+			if err != nil {
+				return nil, err
+			}
+			limit := a.MaxBytes
+			if limit <= 0 {
+				limit = 200000
+			}
+			truncated := len(patch) > limit
+			if truncated {
+				patch = patch[:limit]
+			}
+			return map[string]any{"id": t.ID, "workspace": t.Workspace, "changes": t.Changes, "patch": patch, "patchTruncated": truncated}, nil
+		},
+	})
+
+	Register(Tool{
+		Name: "apply_task_changes",
+		Description: "Apply a worktree task's changes (including resumed follow-ups) to the repository's working tree and remove the worktree. " +
+			"Refuses without changing anything if the files changed in the meantime.",
+		Schema: obj(map[string]any{"id": str("Task id")}, "id"),
+		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct{ ID string }](raw)
+			if err != nil {
+				return nil, err
+			}
+			return svc.ApplyTaskChanges(a.ID)
+		},
+	})
+
+	Register(Tool{
+		Name:        "discard_task_changes",
+		Description: "Delete a worktree task's worktree and branch without applying anything.",
+		Schema:      obj(map[string]any{"id": str("Task id")}, "id"),
+		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct{ ID string }](raw)
+			if err != nil {
+				return nil, err
+			}
+			return svc.DiscardTaskChanges(a.ID)
 		},
 	})
 

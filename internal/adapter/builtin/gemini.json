@@ -35,6 +35,10 @@
     "eventFormat": "gemini",
     "sessionEvent": { "typeField": "type", "type": "init", "path": "session_id" },
     "errorEvents": { "typeField": "type", "types": ["error", "result"], "messagePaths": ["error.message", "message"] },
-    "lastMessage": { "typeField": "type", "types": ["message"], "path": "content", "join": true, "where": { "role": "assistant" } }
+    "lastMessage": { "typeField": "type", "types": ["message"], "path": "content", "join": true, "where": { "role": "assistant" } },
+    "tokens": {
+      "typeField": "type", "types": ["result"],
+      "input": "stats.input_tokens", "cached": "stats.cached", "output": "stats.output_tokens"
+    }
   }
 }

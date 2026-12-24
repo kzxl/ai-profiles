@@ -215,6 +215,45 @@ func eventUsage(id string, spec *adapter.UsageEvent) *usage.Usage {
 	return nil
 }
 
+// eventTokens adds up (or takes the last of) the token counts in the event stream.
+func eventTokens(id string, spec *adapter.TokenSpec) *Tokens {
+	if spec == nil {
+		return nil
+	}
+	num := func(ev map[string]any, path string) float64 {
+		if path == "" {
+			return 0
+		}
+		switch v := value(ev, path).(type) {
+		case float64:
+			return v
+		case string:
+			f, _ := strconv.ParseFloat(v, 64)
+			return f
+		}
+		return 0
+	}
+	var t Tokens
+	found := false
+	for _, ev := range parseEvents(id, 0) {
+		if typ, _ := ev[spec.TypeField].(string); !slices.Contains(spec.Types, typ) {
+			continue
+		}
+		cur := Tokens{Input: int64(num(ev, spec.Input)), Cached: int64(num(ev, spec.Cached)),
+			Output: int64(num(ev, spec.Output)), CostUSD: num(ev, spec.Cost)}
+		if spec.Sum {
+			t.Input, t.Cached, t.Output, t.CostUSD = t.Input+cur.Input, t.Cached+cur.Cached, t.Output+cur.Output, t.CostUSD+cur.CostUSD
+		} else {
+			t = cur
+		}
+		found = true
+	}
+	if !found || (t.Input == 0 && t.Output == 0 && t.CostUSD == 0) {
+		return nil
+	}
+	return &t
+}
+
 func value(m map[string]any, path string) any {
 	var node any = m
 	if path == "" {

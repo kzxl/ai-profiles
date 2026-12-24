@@ -142,7 +142,8 @@ func (s *Server) getTask(r *http.Request) (any, error) {
 	}
 	events, err := s.svc.TaskEvents(id, n)
 	prompt, _ := task.Prompt(id)
-	return map[string]any{"task": t, "events": events, "stderr": s.svc.TaskStderr(id), "prompt": prompt}, err
+	return map[string]any{"task": t, "events": events, "stderr": s.svc.TaskStderr(id), "prompt": prompt,
+		"instructions": s.svc.TaskInstructions(id)}, err
 }
 
 func (s *Server) installIntegration(r *http.Request) (any, error) {

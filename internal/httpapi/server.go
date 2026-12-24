@@ -90,6 +90,7 @@ func ListenAndServe(ctx context.Context, svc *app.Service, addr string, onReady 
 		defer cancel()
 		_ = srv.Shutdown(shutdownCtx)
 	}()
+	go svc.WatchCooldowns(ctx)
 	base := "http://127.0.0.1:" + port + "/"
 	_ = app.WriteServerState(app.ServerState{PID: os.Getpid(), Addr: ln.Addr().String(), URL: base, Started: time.Now()})
 	defer app.ClearServerState()
@@ -143,6 +144,18 @@ func (s *Server) routes() http.Handler {
 		return s.svc.Tools(r.Context(), r.URL.Query().Get("latest") == "1")
 	})
 	api("POST /api/tools/{tool}/version", func(r *http.Request) (any, error) { return s.svc.RefreshToolVersion(r.PathValue("tool")) })
+	api("POST /api/tools/{tool}/update", func(r *http.Request) (any, error) {
+		out, info, err := s.svc.UpdateTool(r.Context(), r.PathValue("tool"))
+		return map[string]any{"output": out, "versionInfo": info, "error": errString(err)}, nil
+	})
+	api("GET /api/stats/history", func(r *http.Request) (any, error) {
+		days, _ := strconv.Atoi(r.URL.Query().Get("days"))
+		if days == 0 {
+			days = 30
+		}
+		return s.svc.StatsHistory(days)
+	})
+	api("POST /api/notify/test", func(*http.Request) (any, error) { return ok(s.svc.TestNotify()) })
 	api("GET /api/models", func(r *http.Request) (any, error) { return s.svc.Models(r.URL.Query().Get("tool")) })
 	api("GET /api/suggest", s.suggest)
 
@@ -169,6 +182,13 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/tasks/{id}", s.getTask)
 	api("POST /api/tasks/{id}/cancel", func(r *http.Request) (any, error) { return ok(s.svc.CancelTask(r.PathValue("id"))) })
 	api("POST /api/tasks/{id}/rerun", func(r *http.Request) (any, error) { return s.svc.RerunTask(r.PathValue("id"), "http", false) })
+	api("GET /api/tasks/{id}/patch", func(r *http.Request) (any, error) {
+		p, err := s.svc.TaskPatch(r.PathValue("id"))
+		return map[string]string{"patch": p}, err
+	})
+	api("POST /api/tasks/{id}/apply", func(r *http.Request) (any, error) { return s.svc.ApplyTaskChanges(r.PathValue("id")) })
+	api("POST /api/tasks/{id}/discard", func(r *http.Request) (any, error) { return s.svc.DiscardTaskChanges(r.PathValue("id")) })
+	api("POST /api/tasks/{id}/revert", func(r *http.Request) (any, error) { return s.svc.RevertTaskChanges(r.PathValue("id")) })
 	stream("GET /api/tasks/{id}/stream", s.taskStream)
 	stream("GET /api/stream", s.changes)
 
@@ -215,6 +235,13 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func ok(err error) (any, error) { return map[string]bool{"ok": err == nil}, err }
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
 
 func body[T any](r *http.Request) (T, error) {
 	var v T

@@ -153,7 +153,7 @@ func run(a *adapter.Adapter, path string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := platform.Command(ctx, path, args...)
 	platform.HideWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	m := re.FindStringSubmatch(string(out))
