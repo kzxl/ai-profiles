@@ -1,0 +1,158 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"aip/internal/app"
+	"aip/internal/task"
+)
+
+func obj(props map[string]any, required ...string) map[string]any {
+	s := map[string]any{"type": "object", "properties": props}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func str(desc string) map[string]any { return map[string]any{"type": "string", "description": desc} }
+func num(desc string) map[string]any { return map[string]any{"type": "integer", "description": desc} }
+
+func decode[T any](raw json.RawMessage) (T, error) {
+	var v T
+	err := json.Unmarshal(raw, &v)
+	return v, err
+}
+
+const defaultWaitSec = 600
+
+func init() {
+	Register(Tool{
+		Name:        "list_profiles",
+		Description: "List the user's account profiles per tool (login state, account email, plan, parallel limit). Use the profile name in run_task.",
+		Schema:      obj(map[string]any{"tool": str("Filter by tool, e.g. codex")}),
+		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct{ Tool string }](raw)
+			if err != nil {
+				return nil, err
+			}
+			return svc.Profiles(a.Tool)
+		},
+	})
+
+	Register(Tool{
+		Name: "run_task",
+		Description: "Run a headless coding-agent task (e.g. `codex exec`) as the given profile in cwd. " +
+			"Waits up to waitSec (default 600) and returns the task with lastMessage; if still running, poll get_task. " +
+			"Tasks per profile are limited by its maxParallel; extra tasks queue.",
+		Schema: obj(map[string]any{
+			"profile":    str("Profile name from list_profiles ('default' = the tool's normal login)"),
+			"prompt":     str("Instructions for the agent"),
+			"cwd":        str("Absolute working directory"),
+			"tool":       str("Tool name (default codex)"),
+			"sandbox":    str("Sandbox mode, e.g. read-only (default) or workspace-write"),
+			"model":      str("Optional model override"),
+			"timeoutSec": num("Kill the task after this many seconds (default 3600)"),
+			"waitSec":    num("Seconds to wait for completion before returning (0 = return immediately)"),
+		}, "profile", "prompt", "cwd"),
+		Handler: func(ctx context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct {
+				task.Request
+				WaitSec *int `json:"waitSec"`
+			}](raw)
+			if err != nil {
+				return nil, err
+			}
+			a.Request.Source = "mcp"
+			t, err := svc.StartTask(a.Request, false)
+			if err != nil {
+				return nil, err
+			}
+			wait := defaultWaitSec
+			if a.WaitSec != nil {
+				wait = *a.WaitSec
+			}
+			return waitFor(ctx, svc, t.ID, time.Duration(wait)*time.Second)
+		},
+	})
+
+	Register(Tool{
+		Name:        "get_task",
+		Description: "Get a task's status and lastMessage; optionally the last N JSON events and stderr.",
+		Schema:      obj(map[string]any{"id": str("Task id"), "events": num("Include the last N events")}, "id"),
+		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct {
+				ID     string `json:"id"`
+				Events int    `json:"events"`
+			}](raw)
+			if err != nil {
+				return nil, err
+			}
+			t, err := svc.Task(a.ID)
+			if err != nil {
+				return nil, err
+			}
+			if a.Events <= 0 {
+				return t, nil
+			}
+			events, err := svc.TaskEvents(a.ID, a.Events)
+			return map[string]any{"task": t, "events": events, "stderr": svc.TaskStderr(a.ID)}, err
+		},
+	})
+
+	Register(Tool{
+		Name:        "list_tasks",
+		Description: "List recent tasks, newest first.",
+		Schema: obj(map[string]any{
+			"tool": str("Filter by tool"), "profile": str("Filter by profile"),
+			"status": str("queued | running | succeeded | failed | canceled | lost"), "limit": num("Max results (default 20)"),
+		}),
+		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct {
+				Tool, Profile, Status string
+				Limit                 int
+			}](raw)
+			if err != nil {
+				return nil, err
+			}
+			if a.Limit == 0 {
+				a.Limit = 20
+			}
+			return svc.Tasks(task.Filter{Tool: a.Tool, Profile: a.Profile, Status: task.Status(a.Status), Limit: a.Limit})
+		},
+	})
+
+	Register(Tool{
+		Name:        "cancel_task",
+		Description: "Cancel a queued or running task.",
+		Schema:      obj(map[string]any{"id": str("Task id")}, "id"),
+		Handler: func(_ context.Context, svc *app.Service, raw json.RawMessage) (any, error) {
+			a, err := decode[struct{ ID string }](raw)
+			if err != nil {
+				return nil, err
+			}
+			if err := svc.CancelTask(a.ID); err != nil {
+				return nil, err
+			}
+			return map[string]any{"id": a.ID, "cancelRequested": true}, nil
+		},
+	})
+}
+
+func waitFor(ctx context.Context, svc *app.Service, id string, d time.Duration) (task.Task, error) {
+	deadline := time.Now().Add(d)
+	for {
+		t, err := svc.Task(id)
+		if err != nil || t.Status.Done() || time.Now().After(deadline) {
+			return t, err
+		}
+		select {
+		case <-ctx.Done():
+			return t, errors.New("server shutting down")
+		case <-time.After(time.Second):
+		}
+	}
+}

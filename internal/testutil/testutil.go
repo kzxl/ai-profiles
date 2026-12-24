@@ -1,0 +1,74 @@
+// Package testutil sets up an isolated data root with a fake CLI adapter.
+package testutil
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+)
+
+type Fake struct {
+	Root        string
+	DefaultHome string
+}
+
+// Setup points AIP_HOME at a temp dir and installs a "fake" adapter whose
+// executable echoes its env and args, and supports headless exec.
+func Setup(t *testing.T) Fake {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("fake CLI is a .cmd script")
+	}
+	dir := t.TempDir()
+	f := Fake{Root: filepath.Join(dir, "data"), DefaultHome: filepath.Join(dir, "default-home")}
+	t.Setenv("AIP_HOME", f.Root)
+
+	bin := filepath.Join(dir, "bin")
+	must(t, os.MkdirAll(bin, 0o755))
+	must(t, os.MkdirAll(filepath.Join(f.DefaultHome, "skills"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(f.Root, "adapters"), 0o755))
+	must(t, os.WriteFile(filepath.Join(f.DefaultHome, "AGENTS.md"), []byte("shared"), 0o644))
+	must(t, os.WriteFile(filepath.Join(f.DefaultHome, "skills", "s.md"), []byte("skill"), 0o644))
+	must(t, os.WriteFile(filepath.Join(f.DefaultHome, "config.toml"), []byte("model = \"m1\"\nother = 1\n\n[table]\nmodel = \"nested\"\n"), 0o644))
+
+	// %1 = mode; exec mode: %2 = output file, %3 = sandbox. Prompt arrives on stdin.
+	script := "@echo off\r\n" +
+		"if \"%1\"==\"exec\" goto exec\r\n" +
+		"echo HOME=%FAKE_HOME% EXTRA=%FAKE_EXTRA% ARGS=%*\r\n" +
+		"exit /b 0\r\n" +
+		":exec\r\n" +
+		"set /p PROMPT=\r\n" +
+		"if \"%PROMPT%\"==\"fail\" (echo boom 1>&2 & exit /b 3)\r\n" +
+		"if \"%PROMPT%\"==\"slow\" ping -n 30 127.0.0.1 >nul\r\n" +
+		"echo {\"type\":\"started\",\"sandbox\":\"%3\"}\r\n" +
+		"echo done:%PROMPT%:%FAKE_HOME%> \"%2\"\r\n" +
+		"exit /b 0\r\n"
+	must(t, os.WriteFile(filepath.Join(bin, "fakecli.cmd"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	adapter := map[string]any{
+		"name": "fake", "executable": "fakecli", "homeEnvVar": "FAKE_HOME", "defaultHome": f.DefaultHome,
+		"extraEnv":     map[string]string{"FAKE_EXTRA": "x1"},
+		"loginArgs":    []string{"login"},
+		"initConfig":   []map[string]any{{"file": "config.toml", "format": "toml", "set": map[string]any{"store": "file"}, "copyFromDefault": []string{"model"}}},
+		"sharedAssets": []string{"AGENTS.md", "skills"},
+		"neverShare":   []string{"auth.json"},
+		"accountInfo":  map[string]string{"kind": "json-path", "file": "account.json", "emailPath": "user.email", "planPath": "user.plan"},
+		"exec": map[string]any{
+			"args": []string{"exec", "{output}"}, "sandboxArgs": []string{"{sandbox}"},
+			"sandboxes": []string{"read-only", "workspace-write"},
+		},
+	}
+	data, _ := json.MarshalIndent(adapter, "", "  ")
+	must(t, os.WriteFile(filepath.Join(f.Root, "adapters", "fake.json"), data, 0o644))
+	return f
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

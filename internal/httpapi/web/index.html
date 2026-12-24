@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>aip - AI CLI profiles</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <div class="brand">aip <span id="version" class="muted"></span></div>
+    <nav>
+      <button data-tab="profiles" class="active">Profiles</button>
+      <button data-tab="run">Run task</button>
+      <button data-tab="tasks">Tasks</button>
+      <button data-tab="doctor">Doctor</button>
+      <button data-tab="connect">Connect agents</button>
+    </nav>
+  </header>
+
+  <div id="auth" class="banner hidden">
+    No API token. Open the URL printed by <code>aip serve</code>, or paste the token from
+    <code id="tokenPath"></code>:
+    <input id="tokenInput" type="password" placeholder="token"> <button id="tokenSave">Save</button>
+  </div>
+  <div id="toast" class="toast hidden"></div>
+
+  <main>
+    <section id="tab-profiles" class="tab">
+      <div class="row between">
+        <h2>Profiles</h2>
+        <button id="refreshProfiles" class="ghost">Refresh</button>
+      </div>
+      <table>
+        <thead><tr><th>Tool</th><th>Name</th><th>Account</th><th>Plan</th><th>Parallel</th><th>Running</th><th>Note</th><th></th></tr></thead>
+        <tbody id="profilesBody"></tbody>
+      </table>
+
+      <h3>Add profile</h3>
+      <form id="addForm" class="grid">
+        <label>Tool <select name="tool" id="toolSelect"></select></label>
+        <label>Name <input name="name" required pattern="[a-z0-9][a-z0-9_\-]{0,31}" placeholder="work"></label>
+        <label>Note <input name="note" placeholder="optional"></label>
+        <label>Max parallel <input name="maxParallel" type="number" min="0" max="16" placeholder="2"></label>
+        <label class="check"><input name="login" type="checkbox" checked> Log in now (opens a console)</label>
+        <label class="check"><input name="deviceAuth" type="checkbox"> Device-code login</label>
+        <div><button type="submit">Create</button></div>
+      </form>
+      <p class="muted small">One profile per account you own. aip never switches accounts automatically when a usage limit is hit.</p>
+    </section>
+
+    <section id="tab-run" class="tab hidden">
+      <h2>Run headless task</h2>
+      <form id="runForm" class="grid">
+        <label>Profile <select name="profile" id="runProfile" required></select></label>
+        <label>Working directory <input name="cwd" required placeholder="E:\path\to\repo"></label>
+        <label>Sandbox <select name="sandbox" id="runSandbox"></select></label>
+        <label>Model <input name="model" placeholder="default"></label>
+        <label>Timeout (s) <input name="timeoutSec" type="number" min="0" placeholder="3600"></label>
+        <label class="wide">Prompt <textarea name="prompt" rows="8" required placeholder="Review the uncommitted changes and list risks"></textarea></label>
+        <div><button type="submit">Start</button></div>
+      </form>
+    </section>
+
+    <section id="tab-tasks" class="tab hidden">
+      <div class="row between">
+        <h2>Tasks</h2>
+        <label class="small">Profile <select id="taskFilter"><option value="">all</option></select></label>
+      </div>
+      <table>
+        <thead><tr><th>Created</th><th>Profile</th><th>Status</th><th>Source</th><th>Prompt</th><th></th></tr></thead>
+        <tbody id="tasksBody"></tbody>
+      </table>
+      <div id="taskDetail" class="panel hidden"></div>
+    </section>
+
+    <section id="tab-doctor" class="tab hidden">
+      <div class="row between">
+        <h2>Doctor</h2>
+        <button id="runDoctor" class="ghost">Run checks</button>
+      </div>
+      <table>
+        <thead><tr><th>Status</th><th>Check</th><th>Detail</th></tr></thead>
+        <tbody id="doctorBody"></tbody>
+      </table>
+    </section>
+
+    <section id="tab-connect" class="tab hidden">
+      <h2>Connect an agent orchestrator</h2>
+      <p>Orchestrators pick a profile explicitly per task. Three ways in:</p>
+      <h3>1. MCP (Cursor, Claude Code, Codex, any MCP client)</h3>
+      <p class="muted small">Tools: <code>list_profiles</code>, <code>run_task</code>, <code>get_task</code>, <code>list_tasks</code>, <code>cancel_task</code>.</p>
+      <pre id="mcpSnippet"></pre>
+      <h3>2. HTTP API (this server)</h3>
+      <pre id="httpSnippet"></pre>
+      <h3>3. CLI</h3>
+      <pre id="cliSnippet"></pre>
+    </section>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

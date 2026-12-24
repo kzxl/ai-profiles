@@ -1,0 +1,33 @@
+{
+  "name": "codex",
+  "executable": "codex",
+  "homeEnvVar": "CODEX_HOME",
+  "defaultHome": "~/.codex",
+  "extraEnv": {},
+  "loginArgs": ["login"],
+  "deviceAuthArgs": ["login", "--device-auth"],
+  "initConfig": [
+    {
+      "file": "config.toml",
+      "format": "toml",
+      "set": { "cli_auth_credentials_store": "file" },
+      "copyFromDefault": ["model", "model_reasoning_effort"]
+    }
+  ],
+  "sharedAssets": ["AGENTS.md", "skills"],
+  "neverShare": ["auth.json", "config.toml", "sessions", "history.jsonl", "session_index.jsonl", "*.sqlite"],
+  "accountInfo": { "kind": "codex-auth-json", "file": "auth.json" },
+  "exec": {
+    "args": ["exec", "--json", "--skip-git-repo-check", "-C", "{cwd}", "-o", "{output}"],
+    "sandboxArgs": ["-s", "{sandbox}"],
+    "modelArgs": ["-m", "{model}"],
+    "promptArgs": ["-"],
+    "sandboxes": ["read-only", "workspace-write"],
+    "defaultSandbox": "read-only",
+    "errorEvents": {
+      "typeField": "type",
+      "types": ["turn.failed", "error"],
+      "messagePaths": ["error.message", "message"]
+    }
+  }
+}
