@@ -12,6 +12,8 @@ func TestSaveValidatesAndRoundTrips(t *testing.T) {
 	bad := []Settings{
 		{DefaultTimeoutSec: -1},
 		{DefaultSandbox: "danger-full-access"},
+		{TaskRetentionDays: -2},
+		{Notify: Notify{UsageThreshold: 150}},
 		{ServeAddr: "0.0.0.0:7878"},
 		{ServeAddr: "192.168.1.5:80"},
 		{ServeAddr: "127.0.0.1"},

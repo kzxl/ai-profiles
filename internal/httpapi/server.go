@@ -91,6 +91,7 @@ func ListenAndServe(ctx context.Context, svc *app.Service, addr string, onReady 
 		_ = srv.Shutdown(shutdownCtx)
 	}()
 	go svc.WatchCooldowns(ctx)
+	go svc.Maintain(ctx)
 	base := "http://127.0.0.1:" + port + "/"
 	_ = app.WriteServerState(app.ServerState{PID: os.Getpid(), Addr: ln.Addr().String(), URL: base, Started: time.Now()})
 	defer app.ClearServerState()

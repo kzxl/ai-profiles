@@ -263,7 +263,7 @@ func Prompt(id string) (string, error) {
 }
 
 // Prune deletes finished tasks created before cutoff and returns how many.
-func Prune(cutoff time.Time) (int, error) {
+func Prune(cutoff time.Time, keepPending bool) (int, error) {
 	all, err := ids()
 	if err != nil {
 		return 0, err
@@ -272,6 +272,9 @@ func Prune(cutoff time.Time) (int, error) {
 	for _, id := range all {
 		t, err := Get(id)
 		if err != nil || !t.Status.Done() || !t.Created.Before(cutoff) {
+			continue
+		}
+		if keepPending && PendingChanges(t) {
 			continue
 		}
 		if ws := t.Workspace; ws != nil && ws.Mode == WorkspaceWorktree && ws.State == "" && filepath.Base(ws.Path) == t.ID {

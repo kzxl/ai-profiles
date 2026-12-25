@@ -56,14 +56,56 @@ func firstLine(s string) string {
 	return s
 }
 
+// usageAlerts returns a usage_high event for each usage window at or above
+// threshold percent that has not been reported in its current period.
+func usageAlerts(ps []ProfileStatus, threshold int, sent map[string]bool) []notify.Event {
+	var out []notify.Event
+	if threshold <= 0 {
+		return nil
+	}
+	for _, p := range ps {
+		if p.Usage == nil {
+			continue
+		}
+		for _, w := range p.Usage.Windows {
+			if w.UsedPercent < float64(threshold) || w.Status == "reset" {
+				continue
+			}
+			period, resets := "", ""
+			if w.ResetsAt != nil {
+				period, resets = w.ResetsAt.UTC().Format(time.RFC3339), " · resets "+w.ResetsAt.Local().Format("Jan 2 15:04")
+			}
+			k := p.Tool + "/" + p.Name + "|" + w.Name + "|" + period
+			if sent[k] {
+				continue
+			}
+			sent[k] = true
+			out = append(out, notify.Event{Event: settings.EventUsageHigh, Tool: p.Tool, Profile: p.Name,
+				Title:   fmt.Sprintf("aip · %s/%s at %.0f%% of its %s limit", p.Tool, p.Name, w.UsedPercent, w.Name),
+				Message: fmt.Sprintf("%s usage window %s is %.0f%% used%s.", p.Tool, w.Name, w.UsedPercent, resets)})
+		}
+	}
+	return out
+}
+
 // WatchCooldowns notifies when a profile's cooldown runs out by itself (not
-// when it is cleared or replaced). Runs in the long-lived server process.
+// when it is cleared or replaced) and when a profile's usage crosses the
+// configured threshold. Runs in the long-lived server process.
 func (s *Service) WatchCooldowns(ctx context.Context) {
 	active := map[string]time.Time{}
+	sentUsage := map[string]bool{}
 	scan := func(first bool) {
 		ps, err := s.ProfileStatuses("")
 		if err != nil {
 			return
+		}
+		if st, err := settings.Load(); err == nil {
+			// Windows already high when the server starts are not reported again at every start.
+			for _, e := range usageAlerts(ps, st.Notify.UsageThreshold, sentUsage) {
+				if !first {
+					_ = notify.Send(st.Notify, e)
+				}
+			}
 		}
 		now := time.Now()
 		seen := map[string]bool{}

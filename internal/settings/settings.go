@@ -17,6 +17,8 @@ import (
 
 type Settings struct {
 	DefaultTimeoutSec int    `json:"defaultTimeoutSec,omitempty"`
+	// TaskRetentionDays deletes finished tasks older than this (0 = keep all).
+	TaskRetentionDays int    `json:"taskRetentionDays,omitempty"`
 	DefaultSandbox    string `json:"defaultSandbox,omitempty"`
 	ServeAddr         string `json:"serveAddr,omitempty"`
 	// MCPPresets are MCP server definitions (Claude/Cursor mcpServers format)
@@ -31,17 +33,21 @@ type Notify struct {
 	Toast   bool     `json:"toast,omitempty"`   // Windows notification
 	Webhook string   `json:"webhook,omitempty"` // POST JSON to this URL
 	On      []string `json:"on,omitempty"`      // events; empty = DefaultEvents
+	// UsageThreshold (percent, 0 = off) sends usage_high once per usage window
+	// when a profile reaches it. Information only: nothing switches accounts.
+	UsageThreshold int `json:"usageThreshold,omitempty"`
 }
 
 const (
 	EventSucceeded     = "succeeded"
 	EventFailed        = "failed"
 	EventCooldownReset = "cooldown_reset"
+	EventUsageHigh     = "usage_high"
 )
 
 var (
-	AllEvents     = []string{EventSucceeded, EventFailed, EventCooldownReset}
-	DefaultEvents = []string{EventFailed, EventCooldownReset}
+	AllEvents     = []string{EventSucceeded, EventFailed, EventCooldownReset, EventUsageHigh}
+	DefaultEvents = []string{EventFailed, EventCooldownReset, EventUsageHigh}
 	PresetNameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 )
 
@@ -79,6 +85,12 @@ func Load() (Settings, error) {
 func (s Settings) validate() error {
 	if s.DefaultTimeoutSec < 0 || s.DefaultTimeoutSec > 24*3600 {
 		return errors.New("defaultTimeoutSec must be between 0 and 86400")
+	}
+	if s.TaskRetentionDays < 0 || s.TaskRetentionDays > 3650 {
+		return errors.New("taskRetentionDays must be between 0 (keep all) and 3650")
+	}
+	if s.Notify.UsageThreshold < 0 || s.Notify.UsageThreshold > 100 {
+		return errors.New("notify.usageThreshold must be a percentage between 0 (off) and 100")
 	}
 	if s.DefaultSandbox != "" && s.DefaultSandbox != "read-only" && s.DefaultSandbox != "workspace-write" {
 		return errors.New("defaultSandbox must be read-only or workspace-write")

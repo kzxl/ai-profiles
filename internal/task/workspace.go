@@ -35,6 +35,13 @@ type Workspace struct {
 	State  string `json:"state,omitempty"`  // applied | discarded | reverted
 }
 
+// PendingChanges reports whether t has worktree changes that were neither
+// applied nor discarded.
+func PendingChanges(t Task) bool {
+	ws := t.Workspace
+	return ws != nil && ws.Mode == WorkspaceWorktree && ws.State == "" && ws.After != "" && ws.After != ws.Base
+}
+
 // WorktreesRoot holds task worktrees, outside every repository.
 func WorktreesRoot() string { return filepath.Join(platform.Root(), "worktrees") }
 

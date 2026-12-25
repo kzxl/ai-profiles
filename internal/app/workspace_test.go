@@ -101,6 +101,31 @@ func TestWorktreeApplyAutoCRLF(t *testing.T) {
 	}
 }
 
+func TestAutoPruneKeepsUnreviewedWorktrees(t *testing.T) {
+	svc, _ := newSvc(t)
+	repo := gitRepo(t)
+	svc.AddProfile("fake", "work", profile.AddOptions{})
+	pending, err := svc.StartTask(task.Request{Tool: "fake", Profile: "work", Prompt: "edit", Cwd: repo, Sandbox: "workspace-write", Worktree: true}, true)
+	if err != nil || !task.PendingChanges(pending) {
+		t.Fatalf("pending task %+v %v", pending, err)
+	}
+	plain, _ := svc.StartTask(task.Request{Tool: "fake", Profile: "work", Prompt: "hello", Cwd: repo}, true)
+
+	future := time.Now().Add(time.Hour)
+	if n, err := task.Prune(future, true); err != nil || n != 1 {
+		t.Fatalf("auto prune removed %d: %v", n, err)
+	}
+	if _, err := svc.Task(pending.ID); err != nil {
+		t.Fatal("unreviewed worktree task was deleted")
+	}
+	if _, err := svc.Task(plain.ID); err == nil {
+		t.Fatal("plain task kept")
+	}
+	if n, _ := task.Prune(future, false); n != 1 {
+		t.Fatal("explicit prune should remove it")
+	}
+}
+
 func TestWorktreeTaskApply(t *testing.T) {
 	svc, _ := newSvc(t)
 	repo := gitRepo(t)

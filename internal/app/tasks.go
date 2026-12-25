@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"strings"
 	"time"
 
@@ -23,7 +24,25 @@ func (s *Service) PruneTasks(days int) (int, error) {
 	if days < 0 {
 		days = 0
 	}
-	return task.Prune(time.Now().Add(-time.Duration(days) * 24 * time.Hour))
+	return task.Prune(time.Now().Add(-time.Duration(days)*24*time.Hour), false)
+}
+
+// Maintain applies the task retention setting now and then every hour.
+// Runs in the long-lived server process.
+func (s *Service) Maintain(ctx context.Context) {
+	tick := time.NewTicker(time.Hour)
+	defer tick.Stop()
+	for {
+		if st, err := settings.Load(); err == nil && st.TaskRetentionDays > 0 {
+			// Unreviewed worktree changes are only deleted by an explicit prune.
+			_, _ = task.Prune(time.Now().Add(-time.Duration(st.TaskRetentionDays)*24*time.Hour), true)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
 }
 
 func (s *Service) ReadTaskEvents(id string, offset int64) ([]string, int64, error) {

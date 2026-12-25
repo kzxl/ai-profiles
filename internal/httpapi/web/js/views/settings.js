@@ -2,8 +2,8 @@ import { $, api, confirmDialog, emit, esc, execTools, guarded, store, token, toa
 import { getLang, languages, t } from '../i18n.js';
 import { pruneModal } from './tasks.js';
 
-const EVENTS = ['succeeded', 'failed', 'cooldown_reset'];
-const DEFAULT_EVENTS = ['failed', 'cooldown_reset'];
+const EVENTS = ['succeeded', 'failed', 'cooldown_reset', 'usage_high'];
+const DEFAULT_EVENTS = ['failed', 'cooldown_reset', 'usage_high'];
 
 export default {
   id: 'settings', icon: '⚙', key: 's',
@@ -26,6 +26,7 @@ export default {
         <label class="check"><input type="checkbox" name="toast"> ${esc(t('st.toast'))}</label>
         <label>${esc(t('st.webhook'))}<input name="webhook" type="url" placeholder="https://…" autocomplete="off"></label>
         <fieldset><legend>${esc(t('st.notifyOn'))}</legend><div class="row wrap gap">${EVENTS.map((ev) => `<label class="check"><input type="checkbox" name="on" value="${ev}"> ${esc(t('st.ev.' + ev))}</label>`).join('')}</div></fieldset>
+        <label>${esc(t('st.usageThreshold'))}<input name="usageThreshold" type="number" min="0" max="100" placeholder="0"><small class="muted">${esc(t('st.usageThresholdHint'))}</small></label>
         <div class="row gap end"><button type="button" class="ghost" id="stNotifyTest">${esc(t('st.notifyTest'))}</button><button type="submit">${esc(t('common.save'))}</button></div>
       </form></section>
       <section class="panel"><h2>${esc(t('st.mcp'))}</h2><form id="stMcp" class="form">
@@ -40,7 +41,10 @@ export default {
           <button class="danger" id="stStop">${esc(t('st.stop'))}</button>
         </div>
       </section>
-      <section class="panel"><h2>${esc(t('st.maintenance'))}</h2><button class="ghost" id="stPrune">${esc(t('tk.prune'))}</button></section>
+      <section class="panel"><h2>${esc(t('st.maintenance'))}</h2><form id="stKeep" class="row wrap gap">
+        <label>${esc(t('st.retention'))}<input name="days" type="number" min="0" max="3650" placeholder="0"><small class="muted">${esc(t('st.retentionHint'))}</small></label>
+        <button type="submit">${esc(t('common.save'))}</button>
+        <button type="button" class="ghost" id="stPrune">${esc(t('tk.prune'))}</button></form></section>
       <section class="panel"><h2>${esc(t('st.about'))}</h2><dl class="meta">
         <div><dt>${esc(t('st.version'))}</dt><dd>${esc(info.version)}</dd></div>
         <div><dt>${esc(t('st.dataRoot'))}</dt><dd><code>${esc(info.dataRoot)}</code></dd></div>
@@ -55,6 +59,7 @@ export default {
       const n = cur.notify || {};
       nf.toast.checked = !!n.toast;
       nf.webhook.value = n.webhook || '';
+      nf.usageThreshold.value = n.usageThreshold || '';
       const on = new Set(n.on?.length ? n.on : DEFAULT_EVENTS);
       nf.querySelectorAll('input[name=on]').forEach((i) => { i.checked = on.has(i.value); });
     };
@@ -73,6 +78,7 @@ export default {
       form.defaultTimeoutMin.value = s.defaultTimeoutSec ? Math.round(s.defaultTimeoutSec / 60) : '';
       form.serveAddr.value = s.serveAddr || '';
       fillNotify();
+      kf.days.value = s.taskRetentionDays || '';
       mf.presets.value = s.mcpPresets && Object.keys(s.mcpPresets).length ? JSON.stringify(s.mcpPresets, null, 2) : '';
       $('#stAuto', root).checked = auto.enabled;
     });
@@ -80,6 +86,12 @@ export default {
       toast: nf.toast.checked,
       webhook: nf.webhook.value.trim(),
       on: [...nf.querySelectorAll('input[name=on]:checked')].map((i) => i.value),
+      usageThreshold: Number(nf.usageThreshold.value) || 0,
+    });
+    const kf = $('#stKeep', root);
+    kf.addEventListener('submit', (e) => {
+      e.preventDefault();
+      guarded(() => save({ taskRetentionDays: Number(kf.days.value) || 0 }));
     });
     nf.addEventListener('submit', (e) => {
       e.preventDefault();
