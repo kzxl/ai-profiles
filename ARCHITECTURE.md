@@ -75,7 +75,7 @@ Dependencies point downward only. Transports never touch profile or task interna
 | A new AI CLI | Drop `<root>/adapters/<tool>.json` (or add to `internal/adapter/builtin/`) | No |
 | Headless tasks for a CLI | Add an `exec` block to its adapter (args with `{cwd}`, `{output}`, `{sandbox}`, `{model}`, `{effort}`; prompt on stdin; `sandboxModeArgs` when the CLI uses its own permission flags; `errorEvents` and `lastMessage` to read the result) | No |
 | Resume for a CLI | Add `exec.resume` (same shape as the base args, plus `{session}`) and `exec.sessionEvent` (which event carries the session id; empty `type` = any event) | No |
-| A CLI needing several env vars | `extraEnv` values may use `{home}`; `homeEnvVar` is then optional | No |
+| A CLI needing several env vars | `extraEnv` values may use `{home}`; `homeEnvVar` is then optional. `nativeDefault: true` runs the default profile without any of them, when the CLI's normal locations do not fit one home (Crush) | No |
 | Finding existing homes of a CLI | `discover: {globs, markers, minMarkers, require, exclude}`: `globs` name candidate folders (`~` allowed); a folder qualifies when at least `minMarkers` of `markers` exist, one of `require` exists and none of `exclude` (files of a look-alike CLI). When two tools match the same folder, the better marker ratio wins | No |
 | Version check / guard | `version` with `args`, `regex`, `min` (refuse non-default profiles below it), `npmPackage` (latest check) | No |
 | Update button for a CLI | `version.updateArgs` (the CLI's own updater); without it npm-installed CLIs use `npm install -g <npmPackage>@latest` | No |

@@ -127,7 +127,7 @@ func (s *Service) StartLogin(tool, name string, device bool) (LoginSession, erro
 	s.logins.mu.Unlock()
 
 	cmd := platform.Command(ctx, exe, args...)
-	cmd.Env = platform.MergeEnv(a.Env(p.Home))
+	cmd.Env = platform.MergeEnv(a.ProfileEnv(p.Home, p.IsDefault))
 	w := loginWriter{&s.logins, ls}
 	cmd.Stdout, cmd.Stderr = w, w
 	cmd.Cancel = func() error { return platform.KillTree(cmd.Process) }

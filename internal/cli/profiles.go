@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -99,7 +100,19 @@ func cmdTools(env *Env, args []string) error {
 		}
 		home := t.HomeEnvVar
 		if home == "" {
-			home = "XDG_*"
+			var keys []string
+			for k, v := range t.ExtraEnv {
+				if strings.Contains(v, "{home}") {
+					keys = append(keys, k)
+				}
+			}
+			sort.Strings(keys)
+			if len(keys) > 0 {
+				home = keys[0]
+				if len(keys) > 1 {
+					home += fmt.Sprintf(" +%d", len(keys)-1)
+				}
+			}
 		}
 		row := []string{t.Name, version}
 		if *latest {

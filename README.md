@@ -18,6 +18,8 @@ Built-in adapters (other CLIs are added with a JSON adapter file, no code; see [
 | OpenCode | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `opencode run --format json`, resume, variant | login is interactive (opens a console window) |
 | Gemini CLI | `GEMINI_CLI_HOME` | `gemini -o stream-json`, resume | profiles need Gemini CLI >= 0.25.0; login is interactive |
 | Qwen Code | `QWEN_HOME` | `qwen --output-format stream-json`, resume, system prompt | profiles need Qwen Code >= 0.15.10; login is interactive (`/auth`); adapter built from the docs, not yet run live |
+| Kimi Code CLI | `KIMI_SHARE_DIR` | — (profile only) | profiles need Kimi >= 1.4.0; `kimi login` opens a console. No headless tasks: `--print` implies `--afk`, which also auto-approves leaving plan mode, so there is no trustworthy read-only mode. Built from the docs and source, not yet run live |
+| Charm Crush | `CRUSH_GLOBAL_CONFIG`, `CRUSH_GLOBAL_DATA` (+ `CRUSH_CLIENT_SERVER=false` so a profile never attaches to a shared Crush server) | — (profile only) | the default profile runs Crush with its own locations (`nativeDefault`). Logins made with `crush login` are per profile, but the GitHub Copilot provider also reads the global `%LOCALAPPDATA%\github-copilot\apps.json`, so a Copilot login is shared by all profiles. Not yet run live |
 
 Not built in, because their login is not scoped by a documented home variable: **GitHub Copilot CLI** (`COPILOT_HOME` moves settings, but the OAuth token goes to the Windows Credential Manager, shared by all profiles) and **Cursor CLI** (`CURSOR_CONFIG_DIR` moves config, but credentials stay elsewhere). Adding them would mix accounts.
 

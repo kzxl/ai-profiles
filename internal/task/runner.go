@@ -488,7 +488,7 @@ func (r *Runner) Run(ctx context.Context, j *Job) Task {
 		t.Attempts = attempt
 		cmd := platform.Command(ctx, exe, args...)
 		cmd.Dir = t.Cwd
-		cmd.Env = platform.MergeEnv(j.adapter.Env(j.profile.Home))
+		cmd.Env = platform.MergeEnv(j.adapter.ProfileEnv(j.profile.Home, j.profile.IsDefault))
 		cmd.Stdin = strings.NewReader(j.stdin())
 		cmd.Stdout, cmd.Stderr = events, stderr
 		cmd.Cancel = func() error { return platform.KillTree(cmd.Process) }

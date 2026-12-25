@@ -1,0 +1,20 @@
+{
+  "name": "crush",
+  "displayName": "Charm Crush",
+  "executable": "crush",
+  "defaultHome": "%LOCALAPPDATA%/crush",
+  "nativeDefault": true,
+  "extraEnv": {
+    "CRUSH_GLOBAL_CONFIG": "{home}/config",
+    "CRUSH_GLOBAL_DATA": "{home}/data",
+    "CRUSH_CLIENT_SERVER": "false"
+  },
+  "loginArgs": ["login"],
+  "deviceAuthArgs": [],
+  "loginInteractive": true,
+  "initConfig": [],
+  "sharedAssets": [],
+  "neverShare": ["config/crush.json", "config/crushrc", "data/crush.json"],
+  "version": { "args": ["--version"], "npmPackage": "@charmland/crush" },
+  "discover": { "globs": ["~/.crush-*", "~/.crush_*"], "markers": ["data/crush.json", "config/crush.json", "config/crushrc"], "require": ["data/crush.json"] }
+}

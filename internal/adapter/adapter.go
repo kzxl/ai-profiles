@@ -181,17 +181,30 @@ type Adapter struct {
 	LoginArgs      []string          `json:"loginArgs"`
 	DeviceAuthArgs []string          `json:"deviceAuthArgs"`
 	// LoginInteractive means the login command needs a real console (menus), so it opens a window.
-	LoginInteractive bool          `json:"loginInteractive,omitempty"`
-	InitConfig       []InitConfig  `json:"initConfig"`
-	SharedAssets     []string      `json:"sharedAssets"`
-	NeverShare       []string      `json:"neverShare"`
-	AccountInfo      AccountSpec   `json:"accountInfo"`
-	Usage            *UsageSpec    `json:"usage,omitempty"`
-	Version          *VersionSpec  `json:"version,omitempty"`
-	ModelsCache      *ModelsCache  `json:"modelsCache,omitempty"`
-	Discover         *DiscoverSpec `json:"discover,omitempty"`
-	Exec             *ExecSpec     `json:"exec,omitempty"`
-	Source           string        `json:"source"`
+	LoginInteractive bool `json:"loginInteractive,omitempty"`
+	// NativeDefault runs the default profile without env overrides, for CLIs
+	// whose normal locations do not fit one home (DefaultHome is then only
+	// where its account is read from).
+	NativeDefault bool          `json:"nativeDefault,omitempty"`
+	InitConfig    []InitConfig  `json:"initConfig"`
+	SharedAssets  []string      `json:"sharedAssets"`
+	NeverShare    []string      `json:"neverShare"`
+	AccountInfo   AccountSpec   `json:"accountInfo"`
+	Usage         *UsageSpec    `json:"usage,omitempty"`
+	Version       *VersionSpec  `json:"version,omitempty"`
+	ModelsCache   *ModelsCache  `json:"modelsCache,omitempty"`
+	Discover      *DiscoverSpec `json:"discover,omitempty"`
+	Exec          *ExecSpec     `json:"exec,omitempty"`
+	Source        string        `json:"source"`
+}
+
+// ProfileEnv is Env for a profile; with NativeDefault the default profile
+// gets no overrides and the CLI uses its own locations.
+func (a *Adapter) ProfileEnv(home string, isDefault bool) map[string]string {
+	if isDefault && a.NativeDefault {
+		return map[string]string{}
+	}
+	return a.Env(home)
 }
 
 // Env returns the variables that point the CLI at home.

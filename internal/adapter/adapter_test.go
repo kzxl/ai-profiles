@@ -24,6 +24,27 @@ func TestBuiltinsParse(t *testing.T) {
 			}
 		}
 	}
+	// Profile-only CLIs: no trustworthy read-only headless mode.
+	for _, name := range []string{"kimi", "crush"} {
+		a, err := r.Get(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.Exec != nil || a.Discover == nil {
+			t.Errorf("%s: want no exec and a discover spec", name)
+		}
+	}
+	crush, _ := r.Get("crush")
+	home := filepath.Join("C:", "p", "c")
+	if env := crush.ProfileEnv(home, false); env["CRUSH_GLOBAL_DATA"] != filepath.Join(home, "data") || env["CRUSH_CLIENT_SERVER"] != "false" {
+		t.Fatalf("crush env %v", env)
+	}
+	if env := crush.ProfileEnv(crush.DefaultHome, true); len(env) != 0 {
+		t.Fatalf("crush default profile must use its native locations: %v", env)
+	}
+	if kimi, _ := r.Get("kimi"); len(kimi.ProfileEnv(kimi.DefaultHome, true)) != 1 {
+		t.Fatal("kimi default profile should keep KIMI_SHARE_DIR")
+	}
 }
 
 func TestEnvTemplate(t *testing.T) {

@@ -1,0 +1,17 @@
+{
+  "name": "kimi",
+  "displayName": "Kimi Code CLI",
+  "executable": "kimi",
+  "homeEnvVar": "KIMI_SHARE_DIR",
+  "defaultHome": "~/.kimi",
+  "extraEnv": {},
+  "loginArgs": ["login"],
+  "deviceAuthArgs": [],
+  "loginInteractive": true,
+  "initConfig": [],
+  "sharedAssets": [],
+  "neverShare": ["config.toml", "credentials", "kimi.json", "mcp.json", "mcp-oauth", "sessions", "device_id", "user-history"],
+  "version": { "args": ["--version"], "min": "1.4.0" },
+  "discover": { "globs": ["~/.kimi-*", "~/.kimi_*"], "markers": ["config.toml", "credentials", "kimi.json", "device_id", "sessions", "user-history"], "minMarkers": 2,
+    "require": ["credentials", "kimi.json"], "exclude": ["auth.json", "history.jsonl", "memory-v2"] }
+}
