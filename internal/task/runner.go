@@ -81,6 +81,25 @@ type Job struct {
 	instructions string
 	session      string
 	timeout      time.Duration
+	batch        bool // the executable is a .cmd/.bat shim
+}
+
+// maxInlineInstructions keeps an {instructions} argument well inside the
+// Windows command-line limit (32K chars).
+const maxInlineInstructions = 16 << 10
+
+// instructionsAsFlag reports whether the instructions go through the adapter's
+// flag; otherwise they are prepended to the prompt on stdin. Inline text is not
+// passed to .cmd shims: cmd.exe limits lines to 8K and refuses newlines and &|<>.
+func (j *Job) instructionsAsFlag() bool {
+	args := j.spec().InstructionsArgs
+	if j.instructions == "" || len(args) == 0 {
+		return false
+	}
+	if !slices.ContainsFunc(args, func(s string) bool { return strings.Contains(s, "{instructions}") }) {
+		return true
+	}
+	return !j.batch && len(j.instructions) <= maxInlineInstructions
 }
 
 func (j *Job) spec() adapter.ExecArgs {
@@ -254,7 +273,7 @@ func (r *Runner) Prepare(req Request) (*Job, error) {
 		return nil, err
 	}
 	return &Job{Task: t, adapter: a, profile: p, prompt: req.Prompt, instructions: strings.TrimSpace(req.Instructions),
-		session: session, timeout: timeout}, nil
+		session: session, timeout: timeout, batch: platform.IsBatch(exe)}, nil
 }
 
 // mcpConfig builds the --mcp-config file for the requested presets.
@@ -296,7 +315,7 @@ func (j *Job) args() []string {
 		"instructionsFile": filepath.Join(dir, fileInstr), "instructions": j.instructions, "mcpConfigFile": filepath.Join(dir, fileMCP),
 	}
 	args := expand(spec.Args, vars)
-	if j.instructions != "" && len(spec.InstructionsArgs) > 0 {
+	if j.instructionsAsFlag() {
 		args = append(args, expand(spec.InstructionsArgs, vars)...)
 	}
 	if len(j.Task.MCPServers) > 0 {
@@ -510,7 +529,7 @@ func (r *Runner) Run(ctx context.Context, j *Job) Task {
 
 // stdin is the prompt, preceded by the instructions when the tool has no flag for them.
 func (j *Job) stdin() string {
-	if j.instructions == "" || len(j.spec().InstructionsArgs) > 0 {
+	if j.instructions == "" || j.instructionsAsFlag() {
 		return j.prompt
 	}
 	return "Instructions:\n" + j.instructions + "\n\n---\n\n" + j.prompt
