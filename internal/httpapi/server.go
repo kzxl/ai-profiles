@@ -161,6 +161,8 @@ func (s *Server) routes() http.Handler {
 
 	api("GET /api/profiles", func(r *http.Request) (any, error) { return s.svc.ProfileStatuses(r.URL.Query().Get("tool")) })
 	api("POST /api/profiles", s.addProfile)
+	api("GET /api/profiles/discover", s.discoverProfiles)
+	api("POST /api/profiles/import", s.importProfile)
 	api("PATCH /api/profiles/{tool}/{name}", s.updateProfile)
 	api("DELETE /api/profiles/{tool}/{name}", s.removeProfile)
 	api("DELETE /api/profiles/{tool}/{name}/cooldown", func(r *http.Request) (any, error) {

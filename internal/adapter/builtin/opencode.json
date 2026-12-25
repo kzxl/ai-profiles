@@ -17,6 +17,7 @@
   "neverShare": [".local/share/opencode/auth.json", ".local/share/opencode/opencode.db", ".config/opencode/opencode.json"],
   "accountInfo": { "kind": "json-keys", "file": ".local/share/opencode/auth.json" },
   "version": { "args": ["--version"], "npmPackage": "opencode-ai", "updateArgs": ["upgrade"] },
+  "discover": { "markers": [".local/share/opencode/auth.json", ".config/opencode/opencode.json"] },
   "exec": {
     "args": ["run", "--format", "json"],
     "sandboxModeArgs": {

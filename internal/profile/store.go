@@ -30,7 +30,9 @@ type Profile struct {
 	// DefaultModel/DefaultEffort apply when a task does not choose one.
 	DefaultModel  string `json:"defaultModel,omitempty"`
 	DefaultEffort string `json:"defaultEffort,omitempty"`
-	IsDefault     bool   `json:"-"`
+	// Imported homes existed before aip registered them; aip never deletes them.
+	Imported  bool `json:"imported,omitempty"`
+	IsDefault bool `json:"-"`
 }
 
 // Parallel is how many headless tasks may run at once on this profile.

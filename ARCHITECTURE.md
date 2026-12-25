@@ -60,7 +60,7 @@ Dependencies point downward only. Transports never touch profile or task interna
 | `usage` | Plan usage windows, credits and limit state. Readers (from files in a profile home, keyed by `usage.kind`) and parsers (from task events, keyed by `exec.usageEvent.kind`). |
 | `state` | `<root>/state/<tool>-<name>.json`: cooldown after a limit or login error, last known usage. Locked updates; expired cooldowns drop on read. |
 | `initcfg` | Writes and verifies required settings in new profiles. Format registry keyed by `initConfig[].format`. |
-| `profile` | `profiles.json` store (locked, atomic), add/update/remove, interactive launch, shims, Windows Terminal fragment, doctor with checker and fixer registries. |
+| `profile` | `profiles.json` store (locked, atomic), add/update/remove, interactive launch, shims, Windows Terminal fragment, doctor with checker and fixer registries. `discover.go`: finds existing homes (adapter `discover` globs and markers, home variables in the environment and in shell scripts, unregistered folders, extra folders) and imports one without changing it. |
 | `task` | Headless tasks: validation (profile defaults, model/effort, cooldown, version guard), on-disk records, runner with per-profile parallel slots, error classification and same-profile retries, resume by session id, filters/prune, cancel via marker file, orphan detection, change signature. Workspaces (`workspace.go`): worktree per task or in-place change recording, apply/discard/revert. Waiting for a cooldown (`NotBefore`), per-task instructions and MCP config files, token accounting from events. |
 | `settings` | `<root>/settings.json` (default sandbox, timeout, listen address, notifications, MCP presets). Validated on save. |
 | `integration` | Registers aip's MCP server with other tools (Cursor, Codex, Claude Code). Registry of `Integration{Status, Install}`; installs back up the target first. |
@@ -76,6 +76,7 @@ Dependencies point downward only. Transports never touch profile or task interna
 | Headless tasks for a CLI | Add an `exec` block to its adapter (args with `{cwd}`, `{output}`, `{sandbox}`, `{model}`, `{effort}`; prompt on stdin; `sandboxModeArgs` when the CLI uses its own permission flags; `errorEvents` and `lastMessage` to read the result) | No |
 | Resume for a CLI | Add `exec.resume` (same shape as the base args, plus `{session}`) and `exec.sessionEvent` (which event carries the session id; empty `type` = any event) | No |
 | A CLI needing several env vars | `extraEnv` values may use `{home}`; `homeEnvVar` is then optional | No |
+| Finding existing homes of a CLI | `discover: {globs, markers, minMarkers, require, exclude}`: `globs` name candidate folders (`~` allowed); a folder qualifies when at least `minMarkers` of `markers` exist, one of `require` exists and none of `exclude` (files of a look-alike CLI). When two tools match the same folder, the better marker ratio wins | No |
 | Version check / guard | `version` with `args`, `regex`, `min` (refuse non-default profiles below it), `npmPackage` (latest check) | No |
 | Update button for a CLI | `version.updateArgs` (the CLI's own updater); without it npm-installed CLIs use `npm install -g <npmPackage>@latest` | No |
 | Per-task system prompt | `exec.instructionsArgs` with `{instructionsFile}` or `{instructions}` (also in `exec.resume`); without it the instructions are prepended to the prompt | No |
@@ -147,13 +148,14 @@ Only CLIs with an official way to relocate their whole state (login included) th
 ## Security
 
 - HTTP binds to loopback only, rejects foreign `Host` headers (DNS rebinding), requires a bearer token for `/api`, sets a strict CSP. The UI gets the token via the URL fragment, which never reaches server logs.
-- MCP and HTTP expose task execution only on existing profiles, with adapter-restricted sandboxes. Profile creation, removal and login are exposed to the local UI only (HTTP with token), never to MCP.
+- MCP and HTTP expose task execution only on existing profiles, with adapter-restricted sandboxes. Profile creation, import, removal and login are exposed to the local UI only (HTTP with token), never to MCP.
 - Account info is decoded locally (email, plan); tokens are never returned. Usage is read from the CLI's own logs/events, never by calling provider APIs with the profile's credentials.
 - No automatic account rotation: cooldowns refuse new tasks on the limited profile, retries stay on the same profile, `suggest_profile` ignores remaining quota, and MCP cannot override a cooldown.
 - Non-default profiles are refused when the installed CLI is older than `version.min` (it would silently use the normal home).
 - When the executable is a `.cmd`/`.bat` shim, arguments containing `cmd.exe` metacharacters are refused (the prompt always goes through stdin).
 - Per-task MCP servers come only from presets the user defined in Settings and are referenced by name; MCP servers run outside the CLI's sandbox, so agents can never supply a command line.
 - Workspaces never touch the user's index (snapshots use a temporary `GIT_INDEX_FILE`); apply and revert run `git apply --check` first and change nothing when it fails; a worktree is not removed while a task still runs in it. Worktree commits use a fixed `aip` identity with hooks disabled.
+- Scanning only checks that marker files exist and reads the usual account fields; shell scripts are read only to find the home variable (files over 256 KB are skipped). Import is local UI/CLI only, registers the folder unchanged, and `remove --purge` never deletes homes outside aip's profile root.
 - Tool updates run only from the local UI/CLI (never MCP), refuse while a task of that tool runs, and have a timeout.
 - Webhook URLs must be http(s); notifications carry task metadata and one line of the error, the result or (if neither exists) the prompt preview, never credentials.
 - Login sessions only capture the CLI's console output (URL, device code); the CLI stores its own credentials in the profile home.

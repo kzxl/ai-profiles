@@ -13,6 +13,8 @@
   "accountInfo": { "kind": "grok-auth-json", "file": "auth.json" },
   "version": { "args": ["--version"], "updateArgs": ["update"] },
   "modelsCache": { "file": "models_cache.json", "path": "models" },
+  "discover": { "globs": ["~/.grok-*", "~/.grok_*"], "markers": ["auth.json", "config.toml", "sessions", "memory-v2", "agent_id"], "minMarkers": 2,
+    "require": ["auth.json"], "exclude": ["history.jsonl", "session_index.jsonl", "version.json"] },
   "exec": {
     "args": ["-p", "--output-format", "stream-json"],
     "sandboxModeArgs": {

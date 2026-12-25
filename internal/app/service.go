@@ -81,6 +81,26 @@ func (s *Service) AddProfile(tool, name string, opt profile.AddOptions) (profile
 	return p, err
 }
 
+// DiscoverProfiles lists existing, unregistered CLI homes on this machine.
+func (s *Service) DiscoverProfiles(paths []string) ([]profile.Found, error) {
+	m, err := s.manager()
+	if err != nil {
+		return nil, err
+	}
+	return m.Discover(profile.DiscoverOptions{Paths: paths})
+}
+
+// ImportProfile registers an existing home as is; the checks are Doctor's
+// findings for it (fixes stay opt-in).
+func (s *Service) ImportProfile(tool, name, home string, opt profile.AddOptions) (profile.Profile, []profile.Check, error) {
+	m, err := s.manager()
+	if err != nil {
+		return profile.Profile{}, nil, err
+	}
+	_, p, warn, err := m.Import(tool, name, home, opt)
+	return p, warn, err
+}
+
 func (s *Service) UpdateProfile(tool, name string, opt profile.UpdateOptions) error {
 	m, err := s.manager()
 	if err != nil {

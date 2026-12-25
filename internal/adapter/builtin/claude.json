@@ -12,6 +12,7 @@
   "neverShare": [".credentials.json", ".claude.json", "settings.json", "projects", "sessions", "history.jsonl", "statsig", "todos"],
   "accountInfo": { "kind": "claude-config", "file": ".claude.json" },
   "version": { "args": ["--version"], "npmPackage": "@anthropic-ai/claude-code", "updateArgs": ["update"] },
+  "discover": { "globs": ["~/.claude-*", "~/.claude_*", "~/.config/claude-*"], "markers": [".claude.json", ".credentials.json"] },
   "exec": {
     "args": ["-p", "--output-format", "stream-json", "--verbose"],
     "sandboxModeArgs": {

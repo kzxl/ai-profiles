@@ -141,6 +141,73 @@ function addModal() {
   onTool();
 }
 
+// Scan modal: lists existing CLI homes found on this PC and registers the
+// selected ones as profiles without changing them.
+function scanModal() {
+  let found = [], paths = [];
+  const m = modal({
+    title: t('pr.scan.title'), wide: true,
+    body: `<p class="muted small">${esc(t('pr.scan.intro'))}</p>
+      <form id="scanForm" class="row scan-path">
+        <input name="path" placeholder="${esc(t('pr.scan.pathPh'))}" autocomplete="off" aria-label="${esc(t('pr.scan.pathPh'))}">
+        <button class="small ghost">${esc(t('pr.scan.search'))}</button>
+      </form>
+      <div id="scanResult"></div>
+      <div id="scanList"></div>`,
+    actions: [
+      { label: t('common.close'), kind: 'ghost' },
+      { label: t('pr.scan.import'), id: 'scanImport', onClick: async (el) => {
+        const rows = [...el.querySelectorAll('#scanList tr[data-i]')].filter((r) => $('[name=pick]', r).checked);
+        if (!rows.length) { toast(t('pr.scan.none'), 'error'); return false; }
+        const done = [], failed = [];
+        for (const r of rows) {
+          const f = found[Number(r.dataset.i)];
+          const name = $('[name=pname]', r).value.trim();
+          try {
+            const res = await api('POST', '/api/profiles/import', { tool: f.tool, name, home: f.home });
+            done.push({ f, p: res.profile, checks: res.checks });
+          } catch (e) { failed.push({ f, name, error: e.message }); }
+        }
+        const ok = new Set(done.map((d) => d.f));
+        found = found.filter((f) => !ok.has(f));
+        emitLocal();
+        if (!failed.length && done.every((d) => !d.checks.length)) { toast(t('pr.scan.imported', { n: done.length })); return; }
+        $('#scanResult', el).innerHTML = done.map((d) => `<div class="callout ${d.checks.length ? 'warn' : 'ok'} small">✓ ${esc(t('pr.scan.importedOne', { p: profileKey(d.p) }))}
+          ${d.checks.length ? `<ul>${d.checks.map((c) => `<li>${esc(c.status)} · ${esc(c.check)}: ${esc(c.detail)}</li>`).join('')}</ul>
+          <a href="#/doctor">${esc(t('pr.scan.fixDoctor'))}</a>` : ''}</div>`).join('')
+          + failed.map((x) => `<div class="callout fail small">${esc(x.f.tool + '/' + x.name)}: ${esc(x.error)}</div>`).join('');
+        render();
+        return false;
+      } },
+    ],
+  });
+  const list = $('#scanList', m.el);
+  const render = () => {
+    $('#scanImport', m.el).disabled = !found.length;
+    if (!found.length) { list.innerHTML = `<p class="muted">${esc(t('pr.scan.empty'))}</p>`; return; }
+    list.innerHTML = `<table class="scan-table"><thead><tr><th></th><th>${esc(t('pr.form.tool'))}</th><th>${esc(t('pr.form.name'))}</th>
+      <th>${esc(t('pr.scan.folder'))}</th><th>${esc(t('pr.scan.account'))}</th></tr></thead><tbody>
+      ${found.map((f, i) => `<tr data-i="${i}">
+        <td><input type="checkbox" name="pick" checked aria-label="${esc(f.home)}"></td>
+        <td><span class="tool-tag">${esc(f.tool)}</span></td>
+        <td><input name="pname" value="${esc(f.name)}" pattern="[a-z0-9][a-z0-9_-]{0,31}" required autocomplete="off" aria-label="${esc(t('pr.form.name'))}"></td>
+        <td><code>${esc(f.home)}</code><div class="muted small">${esc(t('pr.scan.foundBy'))}: ${esc(f.sources.join('; '))}</div></td>
+        <td>${esc(f.account?.account || f.account?.mode || '—')}</td></tr>`).join('')}</tbody></table>`;
+  };
+  const run = () => {
+    list.innerHTML = `<p class="row"><span class="spinner"></span>${esc(t('pr.scan.scanning'))}</p>`;
+    const qs = paths.map((p) => 'path=' + enc(p)).join('&');
+    guarded(async () => { found = await api('GET', '/api/profiles/discover' + (qs ? '?' + qs : '')); render(); });
+  };
+  $('#scanForm', m.el).addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = e.target.path.value.trim();
+    if (v && !paths.includes(v)) paths.push(v);
+    run();
+  });
+  run();
+}
+
 function editModal(p) {
   const m = modal({
     title: t('pr.editTitle', { p: profileKey(p) }), wide: true,
@@ -176,7 +243,7 @@ function removeModal(p) {
     title: t('pr.rm.title', { p: key }),
     body: `<form id="rmForm" class="form">
       <label class="check"><input type="radio" name="mode" value="keep" checked> ${esc(t('pr.rm.keep'))}</label>
-      <label class="check"><input type="radio" name="mode" value="purge"> ${esc(t('pr.rm.purge'))}</label>
+      ${p.imported ? `<p class="muted small">${esc(t('pr.rm.imported'))}</p>` : `<label class="check"><input type="radio" name="mode" value="purge"> ${esc(t('pr.rm.purge'))}</label>`}
       <label id="rmConfirm" class="hidden">${esc(t('pr.rm.typeName', { name: p.name }))}<input name="confirm" autocomplete="off"></label>
       <p class="muted small">${esc(t('pr.rm.shared'))}</p>
       <p class="muted small"><code>${esc(p.home)}</code></p></form>`,
@@ -223,7 +290,7 @@ function profileCard(p, issues) {
   return `<article class="pcard" data-key="${esc(key)}">
     <div class="pcard-head">
       <span class="tool-tag" title="${esc((tool?.displayName || p.tool) + (version ? ' ' + version : ''))}">${esc(p.tool)}</span>
-      <h3>${esc(p.name)}${p.isDefault ? ` <span class="muted small">(${esc(t('pr.normalHome'))})</span>` : ''}</h3>
+      <h3>${esc(p.name)}${p.isDefault ? ` <span class="muted small">(${esc(t('pr.normalHome'))})</span>` : ''}${p.imported ? ` <span class="chip" title="${esc(p.home)}">${esc(t('pr.importedTag'))}</span>` : ''}</h3>
       <button class="icon ghost small" data-act="edit" title="${esc(t('pr.edit'))}" aria-label="${esc(t('pr.edit'))}">✎</button>
     </div>
     <div class="pcard-acc">${esc(acc.account || acc.mode || '—')}${acc.plan ? ` <span class="chip">${esc(acc.plan)}</span>` : ''}</div>
@@ -254,6 +321,7 @@ export default {
   id: 'profiles', icon: '◉', key: 'p',
   mount(root) {
     root.innerHTML = `<div class="toolbar"><button id="addBtn">+ ${esc(t('pr.add'))}</button>
+      <button id="scanBtn" class="ghost">⌕ ${esc(t('pr.scan.btn'))}</button>
       <select id="toolFilter" aria-label="${esc(t('pr.form.tool'))}"><option value="">${esc(t('common.all'))}</option>
       ${store.tools.map((x) => `<option value="${esc(x.name)}">${esc(x.displayName || x.name)}</option>`).join('')}</select></div>
       <div id="cards" class="cards"></div>`;
@@ -271,6 +339,7 @@ export default {
     emitLocal = () => { load(); loadDoctor(); };
 
     $('#addBtn', root).addEventListener('click', addModal);
+    $('#scanBtn', root).addEventListener('click', scanModal);
     filter.addEventListener('change', () => { localStorage.setItem('aipToolFilter', filter.value); render(); });
     root.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]');

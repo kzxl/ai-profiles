@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"aip/internal/account"
 	"aip/internal/adapter"
@@ -116,6 +115,7 @@ type View struct {
 	Home          string       `json:"home"`
 	Note          string       `json:"note,omitempty"`
 	IsDefault     bool         `json:"isDefault"`
+	Imported      bool         `json:"imported,omitempty"`
 	Exists        bool         `json:"exists"`
 	MaxParallel   int          `json:"maxParallel"`
 	CanExec       bool         `json:"canExec"`
@@ -126,7 +126,7 @@ type View struct {
 }
 
 func (m *Manager) view(a *adapter.Adapter, p Profile) View {
-	v := View{Tool: p.Tool, Name: p.Name, Home: p.Home, Note: p.Note, IsDefault: p.IsDefault,
+	v := View{Tool: p.Tool, Name: p.Name, Home: p.Home, Note: p.Note, IsDefault: p.IsDefault, Imported: p.Imported,
 		MaxParallel: p.Parallel(), CanExec: a.Exec != nil, Tags: p.Tags,
 		DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort}
 	if v.Tags == nil {
@@ -189,27 +189,11 @@ type AddOptions struct {
 
 // Add creates an isolated home, applies initConfig and links shared assets.
 func (m *Manager) Add(tool, name string, opt AddOptions) (*adapter.Adapter, Profile, error) {
-	if err := ValidateName(name); err != nil {
-		return nil, Profile{}, err
-	}
-	a, err := m.Adapters.Get(tool)
+	a, p, err := m.prepare(tool, name, opt)
 	if err != nil {
 		return nil, Profile{}, err
 	}
-	if err := toolver.CheckIsolation(a); err != nil {
-		return nil, Profile{}, err
-	}
-	tags, err := NormalizeTags(opt.Tags)
-	if err != nil {
-		return nil, Profile{}, err
-	}
-	if err := errors.Join(validateModel("model", opt.DefaultModel), validateModel("effort", opt.DefaultEffort)); err != nil {
-		return nil, Profile{}, err
-	}
-	p := Profile{Tool: tool, Name: name, Home: filepath.Join(platform.ProfilesRoot(), tool, name),
-		Created: time.Now().Format(time.RFC3339), Note: opt.Note, MaxParallel: opt.MaxParallel,
-		Tags: tags, DefaultModel: opt.DefaultModel, DefaultEffort: opt.DefaultEffort}
-
+	p.Home = filepath.Join(platform.ProfilesRoot(), tool, name)
 	err = updateStore(func(ps []Profile) ([]Profile, error) {
 		for _, x := range ps {
 			if x.Tool == tool && x.Name == name {

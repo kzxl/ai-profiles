@@ -150,6 +150,21 @@ type ModelsCache struct {
 	EffortKey    string `json:"effortKey,omitempty"`
 }
 
+// DiscoverSpec finds homes of this CLI that already exist on the machine
+// (created by hand or by another tool) so they can be registered as profiles.
+type DiscoverSpec struct {
+	// Globs are candidate homes, e.g. "~/.claude-*".
+	Globs []string `json:"globs,omitempty"`
+	// Markers are paths relative to a home; a folder counts as a home when at
+	// least MinMarkers (default 1) of them exist. Only existence is checked.
+	Markers    []string `json:"markers"`
+	MinMarkers int      `json:"minMarkers,omitempty"`
+	// Require: at least one of these must exist too (usually the login file).
+	Require []string `json:"require,omitempty"`
+	// Exclude: a folder with any of these belongs to another CLI.
+	Exclude []string `json:"exclude,omitempty"`
+}
+
 // UsageSpec reads plan usage for a profile from local files.
 type UsageSpec struct {
 	Kind string `json:"kind"` // registered usage reader, e.g. codex-rollout
@@ -166,16 +181,17 @@ type Adapter struct {
 	LoginArgs      []string          `json:"loginArgs"`
 	DeviceAuthArgs []string          `json:"deviceAuthArgs"`
 	// LoginInteractive means the login command needs a real console (menus), so it opens a window.
-	LoginInteractive bool         `json:"loginInteractive,omitempty"`
-	InitConfig       []InitConfig `json:"initConfig"`
-	SharedAssets     []string     `json:"sharedAssets"`
-	NeverShare       []string     `json:"neverShare"`
-	AccountInfo      AccountSpec  `json:"accountInfo"`
-	Usage            *UsageSpec   `json:"usage,omitempty"`
-	Version          *VersionSpec `json:"version,omitempty"`
-	ModelsCache      *ModelsCache `json:"modelsCache,omitempty"`
-	Exec             *ExecSpec    `json:"exec,omitempty"`
-	Source           string       `json:"source"`
+	LoginInteractive bool          `json:"loginInteractive,omitempty"`
+	InitConfig       []InitConfig  `json:"initConfig"`
+	SharedAssets     []string      `json:"sharedAssets"`
+	NeverShare       []string      `json:"neverShare"`
+	AccountInfo      AccountSpec   `json:"accountInfo"`
+	Usage            *UsageSpec    `json:"usage,omitempty"`
+	Version          *VersionSpec  `json:"version,omitempty"`
+	ModelsCache      *ModelsCache  `json:"modelsCache,omitempty"`
+	Discover         *DiscoverSpec `json:"discover,omitempty"`
+	Exec             *ExecSpec     `json:"exec,omitempty"`
+	Source           string        `json:"source"`
 }
 
 // Env returns the variables that point the CLI at home.

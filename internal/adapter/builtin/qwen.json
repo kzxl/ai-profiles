@@ -11,6 +11,8 @@
   "sharedAssets": ["QWEN.md", "commands", "skills", "agents"],
   "neverShare": ["oauth_creds.json", "settings.json", ".env", "installation_id", "projects", "tmp"],
   "version": { "args": ["--version"], "min": "0.15.10", "npmPackage": "@qwen-code/qwen-code" },
+  "discover": { "globs": ["~/.qwen-*", "~/.qwen_*"], "markers": ["oauth_creds.json", "installation_id", "settings.json", "projects", "QWEN.md"], "minMarkers": 2,
+    "require": ["oauth_creds.json", "QWEN.md"], "exclude": ["google_accounts.json", "GEMINI.md"] },
   "exec": {
     "args": ["--output-format", "stream-json"],
     "sandboxModeArgs": {

@@ -302,3 +302,12 @@ svg.chart .grid { stroke: var(--line); stroke-width: 1; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12px; }
 .legend-item { display: inline-flex; align-items: center; gap: 6px; }
 .legend-item i { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+
+.scan-path { gap: 8px; margin: 8px 0; }
+.scan-path input { flex: 1; }
+.scan-table { width: 100%; border-collapse: collapse; }
+.scan-table td, .scan-table th { padding: 6px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.scan-table td code { word-break: break-all; }
+.scan-table input[name=pname] { width: 9em; }
+#scanResult .callout { margin-bottom: 6px; }
+#scanResult ul { margin: 4px 0 4px 18px; }

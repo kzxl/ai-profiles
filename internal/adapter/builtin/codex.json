@@ -25,6 +25,8 @@
     "hideField": "visibility", "hideValue": "hide",
     "effortsField": "supported_reasoning_levels", "effortKey": "effort"
   },
+  "discover": { "globs": ["~/.codex-*", "~/.codex_*", "~/.config/codex-*"], "markers": ["auth.json", "config.toml", "sessions", "history.jsonl"], "minMarkers": 2,
+    "require": ["auth.json"], "exclude": ["memory-v2", "worktrees.db", "agent_id"] },
   "exec": {
     "args": ["exec", "--json", "--skip-git-repo-check", "-C", "{cwd}", "-o", "{output}"],
     "sandboxArgs": ["-s", "{sandbox}"],

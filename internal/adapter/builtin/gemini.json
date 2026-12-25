@@ -12,6 +12,7 @@
   "neverShare": [".gemini/oauth_creds.json", ".gemini/google_accounts.json", ".gemini/settings.json", ".gemini/tmp"],
   "accountInfo": { "kind": "json-path", "file": ".gemini/google_accounts.json", "emailPath": "active" },
   "version": { "args": ["--version"], "min": "0.25.0", "npmPackage": "@google/gemini-cli" },
+  "discover": { "globs": ["~/.gemini-*", "~/.gemini_*"], "markers": [".gemini/oauth_creds.json", ".gemini/google_accounts.json"] },
   "exec": {
     "args": ["-o", "stream-json"],
     "sandboxModeArgs": {

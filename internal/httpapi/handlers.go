@@ -47,6 +47,40 @@ func (s *Server) addProfile(r *http.Request) (any, error) {
 	return out, nil
 }
 
+func (s *Server) discoverProfiles(r *http.Request) (any, error) {
+	var paths []string
+	for _, p := range r.URL.Query()["path"] {
+		if p = strings.TrimSpace(p); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	found, err := s.svc.DiscoverProfiles(paths)
+	if found == nil {
+		found = []profile.Found{}
+	}
+	return found, err
+}
+
+func (s *Server) importProfile(r *http.Request) (any, error) {
+	in, err := body[struct {
+		Tool string `json:"tool"`
+		Name string `json:"name"`
+		Home string `json:"home"`
+		profile.AddOptions
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	p, warn, err := s.svc.ImportProfile(in.Tool, in.Name, in.Home, in.AddOptions)
+	if err != nil {
+		return nil, err
+	}
+	if warn == nil {
+		warn = []profile.Check{}
+	}
+	return map[string]any{"profile": p, "checks": warn}, nil
+}
+
 func (s *Server) updateProfile(r *http.Request) (any, error) {
 	in, err := body[profile.UpdateOptions](r)
 	if err != nil {

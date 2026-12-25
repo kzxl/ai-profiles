@@ -48,6 +48,8 @@ aip add codex work                 # create profile, then run `codex login` insi
 aip add claude work --tags frontend,review --model sonnet --effort high
 aip add codex client --device-auth
 aip add codex api --no-login       # then: aip run codex api login --with-api-key
+aip scan [--path D:\ai-homes]      # existing, unregistered CLI homes on this PC (see below)
+aip import codex old C:\Users\me\.codex-old   # register one as is; or: aip scan --import
 aip list                           # login, account, plan, load, tags, default model, cooldown, usage
 aip run codex work                 # interactive codex as "work"; extra args pass through
 aip run codex default              # your normal ~/.codex, never modified
@@ -60,6 +62,18 @@ aip wt                             # Windows Terminal tab per profile
 aip doctor                         # install, isolation, config, links
 aip remove codex work [--purge] [--force]
 ```
+
+### Importing homes that already exist
+
+If you already keep extra accounts in their own homes (for example `~/.claude-work` with `CLAUDE_CONFIG_DIR` set by a script), **Profiles → Scan this PC** (or `aip scan`) finds them and registers the ones you pick. It looks at:
+
+- folders named like a profile (`~/.claude-*`, `~/.codex-*`, `~/.grok-*`, `~/.gemini-*`, `~/.qwen-*`) that contain the CLI's files;
+- the CLI's home variable in the current environment;
+- assignments of that variable in PowerShell profiles, `.bashrc`/`.zshrc`/`.profile` and `.cmd`/`.bat`/`.ps1` launchers on your `PATH` inside your user folder;
+- folders in aip's profile root that are not registered (e.g. after reinstalling aip);
+- any folder you add (searched two levels deep; known homes are not entered).
+
+A folder counts as a home when enough of the adapter's `discover.markers` exist (existence only; nothing is read except the same account fields `aip list` shows). The normal homes and already registered ones are skipped. Import registers the folder **as is**: no settings are written, nothing is linked, copied or moved. Anything aip would normally set up (Codex's file credential store, shared `AGENTS.md`/skills links) is reported and can be fixed from the Doctor page. Imported homes are never deleted by aip (`remove --purge` refuses folders outside its profile root), and importing is not available over MCP.
 
 ## Web UI
 
@@ -119,7 +133,7 @@ curl -X POST http://127.0.0.1:7878/api/tasks -H "Authorization: Bearer $TOKEN" \
   -d '{"tool":"codex","profile":"work","cwd":"E:/repo","prompt":"Summarize this repo","wait":true}'
 ```
 
-Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/tasks/{id}/patch`, `POST /api/tasks/{id}/apply|discard|revert`, `GET /api/stats`, `GET /api/stats/history?days=30`, plus the management routes used by the UI (`POST /api/tools/{tool}/update`, `POST /api/notify/test`, settings, ...).
+Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/tasks/{id}/patch`, `POST /api/tasks/{id}/apply|discard|revert`, `GET /api/stats`, `GET /api/stats/history?days=30`, plus the management routes used by the UI (`GET /api/profiles/discover?path=`, `POST /api/profiles/import`, `POST /api/tools/{tool}/update`, `POST /api/notify/test`, settings, ...).
 
 **CLI**:
 
