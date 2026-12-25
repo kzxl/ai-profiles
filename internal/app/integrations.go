@@ -18,12 +18,18 @@ import (
 const SelfTestClient = "aip-selftest"
 
 func (s *Service) Integrations() []integration.Status {
-	exe, _ := os.Executable()
-	return integration.List(exe)
+	return integration.List(integration.RuntimePath())
 }
 
+// InstallIntegration registers the runtime copy of aip (see integration.RuntimePath).
 func (s *Service) InstallIntegration(id string) (string, error) {
-	exe, _ := os.Executable()
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if exe, err = integration.SyncRuntime(exe); err != nil {
+		return "", fmt.Errorf("copy aip to %s: %w", integration.RuntimePath(), err)
+	}
 	return integration.Install(id, exe)
 }
 
@@ -49,6 +55,9 @@ func (s *Service) testMCP() (res MCPTest) {
 	exe, err := os.Executable()
 	if err != nil {
 		return fail(err)
+	}
+	if _, err := os.Stat(integration.RuntimePath()); err == nil {
+		exe = integration.RuntimePath()
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
 	defer cancel()

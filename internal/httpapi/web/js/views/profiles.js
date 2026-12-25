@@ -215,13 +215,17 @@ function editModal(p) {
       ${p.isDefault ? `<p class="muted small">${esc(t('pr.defaultMeta'))}</p>` : ''}
       <label>${esc(t('pr.note'))}<input name="note"></label>
       ${defaultsFields('edit-')}
+      <label>${esc(t('pr.env'))}<textarea name="env" rows="3" spellcheck="false" placeholder="GOOGLE_CLOUD_PROJECT=my-project"></textarea>
+        <small class="muted">${esc(t('pr.envHint'))}</small></label>
     </form>`,
     actions: [
       { label: t('common.cancel'), kind: 'ghost' },
       { label: t('common.save'), onClick: async (el) => {
         const f = new FormData($('#editForm', el));
+        const env = parseEnv(f.get('env'));
+        if (typeof env === 'string') { toast(t('pr.envBad', { line: env }), 'error'); return false; }
         await api('PATCH', profilePath(p.tool, p.name), {
-          note: f.get('note'), tags: splitTags(f.get('tags')),
+          note: f.get('note'), tags: splitTags(f.get('tags')), env,
           defaultModel: f.get('defaultModel') || '', defaultEffort: f.get('defaultEffort') ?? p.defaultEffort ?? '',
         });
         toast(t('pr.saved', { p: profileKey(p) }));
@@ -234,7 +238,46 @@ function editModal(p) {
   form.tags.value = (p.tags || []).join(', ');
   form.defaultModel.value = p.defaultModel || '';
   form.defaultEffort.value = p.defaultEffort || '';
+  form.env.value = Object.entries(p.env || {}).map(([k, v]) => `${k}=${v}`).join('\n');
   fillModelLists(m.el, p.tool, 'edit-');
+}
+
+// NAME=value per line; returns the map, or the first bad line.
+function parseEnv(text) {
+  const env = {};
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const i = line.indexOf('=');
+    if (i < 1) return line;
+    env[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return env;
+}
+
+function probe(p) {
+  guarded(async () => {
+    const tk = await api('POST', profilePath(p.tool, p.name) + '/probe', {});
+    toast(t('pr.probeStarted', { p: profileKey(p) }));
+    const check = async () => {
+      const cur = await api('GET', '/api/tasks/' + tk.id).catch(() => null);
+      if (!cur || cur.status === 'queued' || cur.status === 'running') { setTimeout(check, 2000); return; }
+      toast(cur.status === 'succeeded' ? t('pr.probeOk', { p: profileKey(p) })
+        : t('pr.probeFail', { p: profileKey(p), e: (cur.errorKind ? kindLabel(cur.errorKind) + ': ' : '') + (cur.error || cur.status).slice(0, 160) }),
+      cur.status === 'succeeded' ? 'ok' : 'error');
+      emitLocal();
+    };
+    setTimeout(check, 2000);
+  });
+}
+
+// What to do about a profile whose home folder does not exist.
+function missingHtml(p) {
+  if (p.exists) return '';
+  const tool = toolInfo(p.tool);
+  const msg = !tool?.installed ? t('pr.missingNotInstalled', { tool: tool?.displayName || p.tool })
+    : p.isDefault ? t('pr.missingDefault') : t('pr.missingProfile');
+  return `<div class="callout warn small">${esc(msg)}</div>`;
 }
 
 function removeModal(p) {
@@ -287,6 +330,7 @@ function profileCard(p, issues) {
   const lastErr = le && !p.cooldown && le.taskId && p.failed24h
     ? `<a class="last-error" href="#/tasks/${esc(le.taskId)}" title="${esc(le.message)}">⚠ ${esc(t('pr.lastError'))}${le.kind ? ' · ' + esc(kindLabel(le.kind)) : ''} · ${esc(fmtAgo(le.at))}: ${esc((le.message || '').slice(0, 90))}</a>` : '';
   const defaults = [p.defaultModel, p.defaultEffort].filter(Boolean).join(' · ');
+  const envKeys = Object.keys(p.env || {});
   return `<article class="pcard" data-key="${esc(key)}">
     <div class="pcard-head">
       <span class="tool-tag" title="${esc((tool?.displayName || p.tool) + (version ? ' ' + version : ''))}">${esc(p.tool)}</span>
@@ -295,9 +339,11 @@ function profileCard(p, issues) {
     </div>
     <div class="pcard-acc">${esc(acc.account || acc.mode || '—')}${acc.plan ? ` <span class="chip">${esc(acc.plan)}</span>` : ''}</div>
     ${p.note ? `<div class="muted small">${esc(p.note)}</div>` : ''}
-    ${(p.tags || []).length || defaults ? `<div class="pcard-tags">${(p.tags || []).map((x) => `<span class="chip tag">#${esc(x)}</span>`).join(' ')}
-      ${defaults ? `<span class="chip model" title="${esc(t('pr.defModel'))}">⚙ ${esc(defaults)}</span>` : ''}</div>` : ''}
+    ${(p.tags || []).length || defaults || envKeys.length ? `<div class="pcard-tags">${(p.tags || []).map((x) => `<span class="chip tag">#${esc(x)}</span>`).join(' ')}
+      ${defaults ? `<span class="chip model" title="${esc(t('pr.defModel'))}">⚙ ${esc(defaults)}</span>` : ''}
+      ${envKeys.length ? `<span class="chip" title="${esc(envKeys.join('\n'))}">${esc(t('pr.envChip', { n: envKeys.length }))}</span>` : ''}</div>` : ''}
     <div class="pcard-pills">${login} ${health}</div>
+    ${missingHtml(p)}
     ${cooldownHtml(p)}
     ${usageHtml(p.usage)}
     ${p.canExec ? `<div class="pcard-stats small">
@@ -311,7 +357,8 @@ function profileCard(p, issues) {
     <div class="pcard-actions">
       ${p.isDefault ? '' : `<button class="small" data-act="login">${esc(t('pr.login'))}</button>`}
       <button class="small ghost" data-act="terminal">${esc(t('pr.terminal'))}</button>
-      ${p.canExec && p.exists ? `<a class="btn small ghost" href="#/run?profile=${enc(key)}">${esc(t('pr.run'))}</a>` : ''}
+      ${p.canExec && p.exists ? `<a class="btn small ghost" href="#/run?profile=${enc(key)}">${esc(t('pr.run'))}</a>
+        <button class="small ghost" data-act="probe" title="${esc(t('pr.probeHint'))}">${esc(t('pr.probe'))}</button>` : ''}
       ${p.isDefault ? '' : `<button class="small danger" data-act="remove">${esc(t('pr.remove'))}</button>`}
     </div>
   </article>`;
@@ -351,6 +398,7 @@ export default {
         case 'terminal': guarded(async () => { await api('POST', profilePath(p.tool, p.name) + '/terminal', {}); toast(t('pr.terminal') + ' · ' + profileKey(p)); }); break;
         case 'remove': removeModal(p); break;
         case 'edit': editModal(p); break;
+        case 'probe': probe(p); break;
         case 'clearCooldown': guarded(async () => {
           await api('DELETE', profilePath(p.tool, p.name) + '/cooldown');
           toast(t('pr.cooldownCleared', { p: profileKey(p) }));

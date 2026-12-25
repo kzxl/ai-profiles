@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"aip/internal/app"
 	"aip/internal/platform"
 	"aip/internal/profile"
+	"aip/internal/task"
 )
 
 func init() {
@@ -30,11 +32,11 @@ func init() {
 	Register(&Command{Name: "add", Group: "Profiles", Args: "<tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n] [--device-auth] [--no-login]", Summary: "create a profile, then log in", Run: cmdAdd})
 	Register(&Command{Name: "login", Group: "Profiles", Args: "<tool> <name> [--device-auth]", Summary: "run the CLI's login inside the profile", Run: cmdLogin})
 	Register(&Command{Name: "run", Group: "Profiles", Args: "<tool> <name> [args...]", Summary: "run the CLI as the profile ('default' = its normal home)", Run: cmdRun})
-	Register(&Command{Name: "set", Group: "Profiles", Args: "<tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n]", Summary: "update profile settings (also for 'default')", Run: cmdSet})
+	Register(&Command{Name: "set", Group: "Profiles", Args: "<tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n] [--env NAME=value] [--unset-env NAME]", Summary: "update profile settings (also for 'default')", Run: cmdSet})
 	Register(&Command{Name: "suggest", Group: "Profiles", Args: "[--tool t] [--tags a,b] [--json]", Summary: "profiles matching tags, available first", Run: cmdSuggest})
 	Register(&Command{Name: "cooldown", Group: "Profiles", Args: "clear <tool> <name>", Summary: "forget a limit/login cooldown", Run: cmdCooldown})
 	Register(&Command{Name: "remove", Group: "Profiles", Args: "<tool> <name> [--purge] [--force]", Summary: "unregister; --purge also deletes the folder", Run: cmdRemove})
-	Register(&Command{Name: "doctor", Group: "Profiles", Args: "[--json]", Summary: "check install, isolation and config", Run: cmdDoctor})
+	Register(&Command{Name: "doctor", Group: "Profiles", Args: "[--json] [--probe tool/name,...]", Summary: "check install, isolation and config; --probe sends a tiny real prompt", Run: cmdDoctor})
 	Register(&Command{Name: "shim", Group: "Other", Args: "<tool> <name> [--bin dir] [--no-path]", Summary: "create <tool>-<name>.cmd launcher", Run: cmdShim})
 	Register(&Command{Name: "wt", Group: "Other", Args: "[--tool t] [--path file]", Summary: "Windows Terminal tab per profile", Run: cmdWT})
 	Register(&Command{Name: "version", Group: "Other", Summary: "print version", Run: func(env *Env, _ []string) error {
@@ -307,12 +309,39 @@ func cmdSet(env *Env, args []string) error {
 	fs.Func("tags", "", func(s string) error { t := splitTags(s); opt.Tags = &t; return nil })
 	fs.Func("model", "", func(s string) error { opt.DefaultModel = &s; return nil })
 	fs.Func("effort", "", func(s string) error { opt.DefaultEffort = &s; return nil })
+	setEnv, unsetEnv := map[string]string{}, []string{}
+	fs.Func("env", "", func(s string) error {
+		k, v, ok := strings.Cut(s, "=")
+		if !ok {
+			return fmt.Errorf("--env wants NAME=value")
+		}
+		setEnv[k] = v
+		return nil
+	})
+	fs.Func("unset-env", "", func(s string) error { unsetEnv = append(unsetEnv, s); return nil })
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
 	}
-	if err := need(pos, 2, "set <tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n]"); err != nil {
+	if err := need(pos, 2, "set <tool> <name> [--note s] [--tags a,b] [--model m] [--effort e] [--max-parallel n] [--env NAME=value] [--unset-env NAME]"); err != nil {
 		return err
+	}
+	if len(setEnv) > 0 || len(unsetEnv) > 0 {
+		views, err := env.Svc.Profiles(pos[0])
+		if err != nil {
+			return err
+		}
+		next := map[string]string{}
+		for _, v := range views {
+			if v.Name == pos[1] {
+				next = maps.Clone(v.Env)
+			}
+		}
+		for _, k := range unsetEnv {
+			delete(next, k)
+		}
+		maps.Copy(next, setEnv)
+		opt.Env = &next
 	}
 	return env.Svc.UpdateProfile(pos[0], pos[1], opt)
 }
@@ -346,8 +375,12 @@ func cmdRemove(env *Env, args []string) error {
 func cmdDoctor(env *Env, args []string) error {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "")
+	probe := fs.String("probe", "", "")
 	if _, err := parse(fs, args); err != nil {
 		return err
+	}
+	if *probe != "" {
+		return probeProfiles(env, *probe, *asJSON)
 	}
 	checks, err := env.Svc.Doctor()
 	if err != nil || *asJSON {
@@ -363,6 +396,48 @@ func cmdDoctor(env *Env, args []string) error {
 		failed = failed || c.Status == "FAIL"
 	}
 	table(env.Stdout, "STATUS\tCHECK\tDETAIL", rows)
+	if failed {
+		return ExitError{1}
+	}
+	return nil
+}
+
+// probeProfiles checks the listed tool/name profiles one after another with a tiny real prompt.
+func probeProfiles(env *Env, list string, asJSON bool) error {
+	var results []task.Task
+	var rows [][]string
+	failed := false
+	for _, key := range strings.Split(list, ",") {
+		tool, name, ok := strings.Cut(strings.TrimSpace(key), "/")
+		if !ok {
+			return fmt.Errorf("--probe wants tool/name[,tool/name...], got %q", key)
+		}
+		if !asJSON {
+			fmt.Fprintf(env.Stderr, "probing %s/%s...\n", tool, name)
+		}
+		tk, err := env.Svc.Probe(tool, name, true)
+		if err != nil {
+			tk = task.Task{Tool: tool, Profile: name, Status: task.Failed, Error: err.Error()}
+		}
+		results = append(results, tk)
+		status, detail := "OK", strings.TrimSpace(tk.LastMessage)
+		if tk.Status != task.Succeeded {
+			status, detail = "FAIL", tk.Error
+			if tk.ErrorKind != "" {
+				detail = tk.ErrorKind + ": " + detail
+			}
+			failed = true
+		}
+		detail = strings.Join(strings.Fields(detail), " ")
+		if r := []rune(detail); len(r) > 120 {
+			detail = string(r[:117]) + "..."
+		}
+		rows = append(rows, []string{status, tool + "/" + name, tk.ID, detail})
+	}
+	if asJSON {
+		return printJSON(env.Stdout, results)
+	}
+	table(env.Stdout, "STATUS\tPROFILE\tTASK\tDETAIL", rows)
 	if failed {
 		return ExitError{1}
 	}

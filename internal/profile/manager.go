@@ -72,6 +72,7 @@ func withMeta(p Profile, stored []Profile) Profile {
 		if s.Tool == p.Tool && s.Name == "default" {
 			p.Note, p.MaxParallel, p.Tags = s.Note, s.MaxParallel, s.Tags
 			p.DefaultModel, p.DefaultEffort = s.DefaultModel, s.DefaultEffort
+			p.Env = s.Env
 		}
 	}
 	return p
@@ -110,27 +111,31 @@ func CheckIsolation(a *adapter.Adapter, p Profile) error {
 }
 
 type View struct {
-	Tool          string       `json:"tool"`
-	Name          string       `json:"name"`
-	Home          string       `json:"home"`
-	Note          string       `json:"note,omitempty"`
-	IsDefault     bool         `json:"isDefault"`
-	Imported      bool         `json:"imported,omitempty"`
-	Exists        bool         `json:"exists"`
-	MaxParallel   int          `json:"maxParallel"`
-	CanExec       bool         `json:"canExec"`
-	Tags          []string     `json:"tags"`
-	DefaultModel  string       `json:"defaultModel,omitempty"`
-	DefaultEffort string       `json:"defaultEffort,omitempty"`
-	Account       account.Info `json:"account"`
+	Tool          string            `json:"tool"`
+	Name          string            `json:"name"`
+	Home          string            `json:"home"`
+	Note          string            `json:"note,omitempty"`
+	IsDefault     bool              `json:"isDefault"`
+	Imported      bool              `json:"imported,omitempty"`
+	Exists        bool              `json:"exists"`
+	MaxParallel   int               `json:"maxParallel"`
+	CanExec       bool              `json:"canExec"`
+	Tags          []string          `json:"tags"`
+	DefaultModel  string            `json:"defaultModel,omitempty"`
+	DefaultEffort string            `json:"defaultEffort,omitempty"`
+	Env           map[string]string `json:"env"`
+	Account       account.Info      `json:"account"`
 }
 
 func (m *Manager) view(a *adapter.Adapter, p Profile) View {
 	v := View{Tool: p.Tool, Name: p.Name, Home: p.Home, Note: p.Note, IsDefault: p.IsDefault, Imported: p.Imported,
 		MaxParallel: p.Parallel(), CanExec: a.Exec != nil, Tags: p.Tags,
-		DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort}
+		DefaultModel: p.DefaultModel, DefaultEffort: p.DefaultEffort, Env: p.Env}
 	if v.Tags == nil {
 		v.Tags = []string{}
+	}
+	if v.Env == nil {
+		v.Env = map[string]string{}
 	}
 	if _, err := os.Stat(p.Home); err == nil {
 		v.Exists = true
@@ -222,6 +227,8 @@ type UpdateOptions struct {
 	Tags          *[]string `json:"tags"`
 	DefaultModel  *string   `json:"defaultModel"`
 	DefaultEffort *string   `json:"defaultEffort"`
+	// Env replaces the whole set; an empty map clears it.
+	Env *map[string]string `json:"env"`
 }
 
 // Update edits profile metadata. For "default" it stores a metadata-only entry;
@@ -248,6 +255,16 @@ func (m *Manager) Update(tool, name string, opt UpdateOptions) error {
 		_, err := m.Adapters.Get(tool)
 		return err
 	}
+	var env map[string]string
+	if opt.Env != nil {
+		a, err := m.Adapters.Get(tool)
+		if err != nil {
+			return err
+		}
+		if env, err = NormalizeEnv(a, *opt.Env); err != nil {
+			return err
+		}
+	}
 	return updateStore(func(ps []Profile) ([]Profile, error) {
 		i := slices.IndexFunc(ps, func(p Profile) bool { return p.Tool == tool && p.Name == name })
 		if i < 0 {
@@ -272,6 +289,9 @@ func (m *Manager) Update(tool, name string, opt UpdateOptions) error {
 		}
 		if opt.DefaultEffort != nil {
 			p.DefaultEffort = strings.TrimSpace(*opt.DefaultEffort)
+		}
+		if opt.Env != nil {
+			p.Env = env
 		}
 		return ps, nil
 	})

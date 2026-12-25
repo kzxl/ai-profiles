@@ -111,6 +111,8 @@ type MessageSpec struct {
 	Path      string            `json:"path"`
 	Join      bool              `json:"join,omitempty"`
 	Where     map[string]string `json:"where,omitempty"` // extra field == value filters
+	// Fallback is tried when this spec finds nothing.
+	Fallback *MessageSpec `json:"fallback,omitempty"`
 }
 
 type UsageEvent struct {

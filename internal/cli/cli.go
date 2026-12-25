@@ -15,6 +15,7 @@ import (
 	"text/tabwriter"
 
 	"aip/internal/app"
+	"aip/internal/integration"
 )
 
 type Env struct {
@@ -54,6 +55,9 @@ func Main(env *Env, args []string) int {
 		fmt.Fprintf(env.Stderr, "unknown command %q\n\n", args[0])
 		usage(env.Stderr)
 		return 2
+	}
+	if exe, err := os.Executable(); err == nil && cmd.Name != "mcp" && !integration.IsRuntime(exe) {
+		integration.RefreshRuntime(exe)
 	}
 	if err := cmd.Run(env, args[1:]); err != nil {
 		var exit ExitError

@@ -221,10 +221,19 @@ func cmdConnect(env *Env, args []string) error {
 		return errors.New("usage: aip connect [install <id>|test]")
 	}
 	var rows [][]string
+	outdated := false
 	for _, st := range env.Svc.Integrations() {
-		rows = append(rows, []string{st.ID, st.Name, yes(st.Available), yes(st.Installed), st.Target})
+		connected := yes(st.Installed)
+		if st.Outdated {
+			connected, outdated = "old path", true
+		}
+		rows = append(rows, []string{st.ID, st.Name, yes(st.Available), connected, st.Target})
 	}
 	table(env.Stdout, "ID\tTOOL\tDETECTED\tCONNECTED\tTARGET", rows)
+	if outdated {
+		fmt.Fprintln(env.Stdout, "\n'old path' starts aip from its install folder, which locks it against updates;")
+		fmt.Fprintln(env.Stdout, "run `aip connect install <id>` to switch to the runtime copy, then restart that tool.")
+	}
 	return nil
 }
 

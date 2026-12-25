@@ -46,7 +46,8 @@ export default {
         <p class="muted small">${esc(x.description)}</p>
         <p class="small"><code>${esc(x.target)}</code></p>
         ${x.detail ? `<p class="small s-WARN">${esc(x.detail)}</p>` : ''}
-        <button class="small ${x.installed ? 'ghost' : ''}" data-install="${esc(x.id)}" data-target="${esc(x.target)}" ${x.available ? '' : 'disabled'}>${esc(x.installed ? t('cn.reinstall') : t('cn.install'))}</button>
+        ${x.outdated ? `<p class="small s-WARN">${esc(t('cn.outdated', { cmd: x.command }))}</p>` : ''}
+        <button class="small ${x.installed && !x.outdated ? 'ghost' : ''}" data-install="${esc(x.id)}" data-target="${esc(x.target)}" ${x.available ? '' : 'disabled'}>${esc(x.installed ? t('cn.reinstall') : t('cn.install'))}</button>
       </article>`).join('');
     });
 

@@ -30,6 +30,8 @@ type Profile struct {
 	// DefaultModel/DefaultEffort apply when a task does not choose one.
 	DefaultModel  string `json:"defaultModel,omitempty"`
 	DefaultEffort string `json:"defaultEffort,omitempty"`
+	// Env holds plain settings the tool needs (e.g. GOOGLE_CLOUD_PROJECT); never secrets.
+	Env map[string]string `json:"env,omitempty"`
 	// Imported homes existed before aip registered them; aip never deletes them.
 	Imported  bool `json:"imported,omitempty"`
 	IsDefault bool `json:"-"`

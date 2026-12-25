@@ -35,6 +35,8 @@ type BackupProfile struct {
 	MaxParallel   int      `json:"maxParallel,omitempty"`
 	DefaultModel  string   `json:"defaultModel,omitempty"`
 	DefaultEffort string   `json:"defaultEffort,omitempty"`
+	// Env is validated to hold no secrets (see profile.NormalizeEnv).
+	Env map[string]string `json:"env,omitempty"`
 }
 
 func (s *Service) ExportBackup() (Backup, error) {
@@ -71,11 +73,11 @@ func (s *Service) ExportBackup() (Backup, error) {
 		if maxPar == profile.DefaultMaxParallel {
 			maxPar = 0
 		}
-		if v.IsDefault && v.Note == "" && len(v.Tags) == 0 && maxPar == 0 && v.DefaultModel == "" && v.DefaultEffort == "" {
+		if v.IsDefault && v.Note == "" && len(v.Tags) == 0 && maxPar == 0 && v.DefaultModel == "" && v.DefaultEffort == "" && len(v.Env) == 0 {
 			continue
 		}
 		b.Profiles = append(b.Profiles, BackupProfile{Tool: v.Tool, Name: v.Name, Note: v.Note, Tags: v.Tags,
-			MaxParallel: maxPar, DefaultModel: v.DefaultModel, DefaultEffort: v.DefaultEffort})
+			MaxParallel: maxPar, DefaultModel: v.DefaultModel, DefaultEffort: v.DefaultEffort, Env: v.Env})
 	}
 	return b, nil
 }
@@ -144,6 +146,11 @@ func (s *Service) RestoreBackup(b Backup, opt RestoreOptions) (RestoreResult, er
 				res.Errors = append(res.Errors, key+": "+err.Error())
 				continue
 			}
+			if len(p.Env) > 0 {
+				if err := s.UpdateProfile(p.Tool, p.Name, profile.UpdateOptions{Env: &p.Env}); err != nil {
+					res.Errors = append(res.Errors, key+": "+err.Error())
+				}
+			}
 			res.Created = append(res.Created, key)
 			continue
 		}
@@ -151,8 +158,12 @@ func (s *Service) RestoreBackup(b Backup, opt RestoreOptions) (RestoreResult, er
 		if tags == nil {
 			tags = []string{}
 		}
-		err := s.UpdateProfile(p.Tool, p.Name, profile.UpdateOptions{Note: &p.Note, Tags: &tags, MaxParallel: &p.MaxParallel,
-			DefaultModel: &p.DefaultModel, DefaultEffort: &p.DefaultEffort})
+		opt := profile.UpdateOptions{Note: &p.Note, Tags: &tags, MaxParallel: &p.MaxParallel,
+			DefaultModel: &p.DefaultModel, DefaultEffort: &p.DefaultEffort}
+		if p.Env != nil {
+			opt.Env = &p.Env
+		}
+		err := s.UpdateProfile(p.Tool, p.Name, opt)
 		if err != nil {
 			res.Errors = append(res.Errors, key+": "+err.Error())
 			continue

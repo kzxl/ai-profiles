@@ -192,7 +192,7 @@ func lastMessage(id string, spec *adapter.MessageSpec) string {
 		}
 	}
 	if len(parts) == 0 {
-		return ""
+		return lastMessage(id, spec.Fallback)
 	}
 	if spec.Join {
 		return strings.TrimSpace(strings.Join(parts, ""))

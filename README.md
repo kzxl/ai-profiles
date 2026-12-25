@@ -57,13 +57,19 @@ aip run codex work                 # interactive codex as "work"; extra args pas
 aip run codex default              # your normal ~/.codex, never modified
 aip set codex work --max-parallel 3 --note "client A" --tags backend
 aip set claude default --tags personal   # metadata for the default profile; its home is untouched
+aip set gemini default --env GOOGLE_CLOUD_PROJECT=my-proj   # plain settings the CLI needs; --unset-env NAME
 aip suggest --tags review          # matching profiles, available ones first (information only)
 aip cooldown clear claude work     # forget a recorded limit/login cooldown
 aip shim codex work                # %USERPROFILE%\.ai-profiles\bin\codex-work.cmd (+ user PATH)
 aip wt                             # Windows Terminal tab per profile
 aip doctor                         # install, isolation, config, links
+aip doctor --probe grok/default,claude/work   # send "reply OK" to confirm the login really works (uses a little quota)
 aip remove codex work [--purge] [--force]
 ```
+
+**Environment variables per profile.** Some accounts need a plain setting, for example Gemini with a Google Workspace account needs `GOOGLE_CLOUD_PROJECT`. Set it with `aip set ... --env NAME=value` or in the profile's Edit dialog; it is passed to the CLI for runs, logins, terminals and shims of that profile only. Names that look like secrets (`*TOKEN*`, `*KEY*`, `*SECRET*`, `*PASSWORD*`, `*AUTH*`, ...), system variables and the variables aip uses to isolate the home are refused: log in with the tool instead.
+
+**Checking a login.** "Logged in" only means the CLI's files are there. **Check login** on a profile card (or `aip doctor --probe tool/name`) sends one tiny prompt and shows whether it really works. It runs only when you ask, even during a cooldown, and a success clears that cooldown.
 
 ### Importing homes that already exist
 
@@ -98,7 +104,7 @@ Live updates (server-sent events), Vietnamese/English, light/dark theme, respons
 - **Connect agents**: one-click MCP setup for Cursor (`~/.cursor/mcp.json`), Codex (`~/.codex/config.toml`) and Claude Code (`claude mcp add`); each file is backed up first and only changed when you click. MCP self-test, connected clients, manual snippets.
 - **Settings**: default sandbox and timeout, listen address (loopback only), notifications, plan-usage alert threshold, automatic cleanup of tasks older than N days (worktrees with unreviewed changes are kept), MCP presets, backup/restore, autostart, regenerate token, stop server.
 
-**Backup.** Settings → Backup (or `aip backup export [file]`, `aip backup restore <file> [--create] [--settings]`) saves aip's own metadata: profile tags, notes, default model/effort, parallel limits and settings. It never contains logins, tokens or profile folders; the webhook URL and MCP preset `env`/`headers` are left out. Restore updates matching profiles, optionally creates missing ones (empty, log in again) and keeps this PC's secrets.
+**Backup.** Settings → Backup (or `aip backup export [file]`, `aip backup restore <file> [--create] [--settings]`) saves aip's own metadata: profile tags, notes, default model/effort, environment variables (never secrets, see above), parallel limits and settings. It never contains logins, tokens or profile folders; the webhook URL and MCP preset `env`/`headers` are left out. Restore updates matching profiles, optionally creates missing ones (empty, log in again) and keeps this PC's secrets.
 
 Windows has no tray icon; use `--background` + autostart, and stop from Settings or `aip serve --stop`.
 
@@ -125,8 +131,10 @@ Headless tasks run the CLI's non-interactive mode (see the table above) in the c
 **MCP** (tools: `list_tools`, `list_profiles`, `suggest_profile`, `run_task`, `get_task`, `list_tasks`, `cancel_task`, `get_task_changes`, `apply_task_changes`, `discard_task_changes`):
 
 ```json
-{ "mcpServers": { "aip": { "command": "C:\\path\\to\\aip.exe", "args": ["mcp"] } } }
+{ "mcpServers": { "aip": { "command": "C:\\Users\\<you>\\.ai-profiles\\runtime\\aip.exe", "args": ["mcp"] } } }
 ```
+
+`aip connect install` registers a **runtime copy** (`.ai-profiles\runtime\aip.exe`) instead of the file you run. MCP clients keep their server running, which would otherwise lock aip against rebuilds and updates. Every other `aip` command refreshes the copy when aip changed (a running copy is moved aside first); restart the client to load the new one. `aip connect` shows `old path` for a client that still starts aip from its install folder.
 
 `run_task` waits up to `waitSec` (default 600) and returns the task with `lastMessage`; longer tasks keep running and can be polled with `get_task`. Optional `model`, `effort`, `sandbox`, `retries`, `worktree`, `waitCooldown`, `instructions`, `mcpServers` (preset names from `list_tools.mcpPresets`). Pass `resumeTask` to continue an earlier task's session (same profile). Tasks are tagged with the client name (`mcp:cursor`, `mcp:claude-code`, ...).
 
@@ -139,7 +147,7 @@ curl -X POST http://127.0.0.1:7878/api/tasks -H "Authorization: Bearer $TOKEN" \
   -d '{"tool":"codex","profile":"work","cwd":"E:/repo","prompt":"Summarize this repo","wait":true}'
 ```
 
-Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/tasks/{id}/patch`, `POST /api/tasks/{id}/apply|discard|revert`, `GET /api/stats`, `GET /api/stats/history?days=30`, `POST /api/compare` (`{"profiles":["codex/work","claude/home"],"cwd":...,"prompt":...}`; list with `GET /api/tasks?group=`), `GET /api/templates`, `PUT|DELETE /api/templates/{name}`, `POST /api/templates/{name}/run`, `GET /api/backup`, `POST /api/backup/restore`, plus the management routes used by the UI (`GET /api/profiles/discover?path=`, `POST /api/profiles/import`, `POST /api/tools/{tool}/update`, `POST /api/notify/test`, settings, ...).
+Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/tasks/{id}/patch`, `POST /api/tasks/{id}/apply|discard|revert`, `GET /api/stats`, `GET /api/stats/history?days=30`, `POST /api/compare` (`{"profiles":["codex/work","claude/home"],"cwd":...,"prompt":...}`; list with `GET /api/tasks?group=`), `GET /api/templates`, `PUT|DELETE /api/templates/{name}`, `POST /api/templates/{name}/run`, `GET /api/backup`, `POST /api/backup/restore`, plus the management routes used by the UI (`GET /api/profiles/discover?path=`, `POST /api/profiles/import`, `POST /api/profiles/{tool}/{name}/probe`, `POST /api/tools/{tool}/update`, `POST /api/notify/test`, settings, ...).
 
 **CLI**:
 
@@ -174,6 +182,8 @@ aip template list; aip template run "nightly review"          # templates are cr
 - `state\`: per-profile cooldown and last plan usage; `versions.json` (CLI version cache)
 - `locks\`: cross-process locks (profile store, parallel slots)
 - `bin\`: generated shims
+- `runtime\aip.exe`: the copy MCP clients start (see MCP above)
+- `probe\`: empty working folder for login checks
 - `token`: HTTP API token
 - `settings.json`: defaults, notifications and MCP presets from the Settings page
 - `templates.json`: saved templates and their schedules

@@ -42,7 +42,8 @@
     "eventFormat": "claude",
     "sessionEvent": { "typeField": "type", "type": "system", "path": "session_id" },
     "errorEvents": { "typeField": "type", "types": ["error", "result"], "messagePaths": ["message", "errors.0", "result"] },
-    "lastMessage": { "typeField": "type", "types": ["result"], "path": "result" },
+    "lastMessage": { "typeField": "type", "types": ["assistant"], "path": "message.content.0.text",
+      "fallback": { "typeField": "type", "types": ["result"], "path": "result" } },
     "tokens": {
       "typeField": "type", "types": ["result"],
       "input": "usage.inputTokens", "cached": "usage.cacheReadTokens", "output": "usage.outputTokens"

@@ -23,6 +23,10 @@ type Status struct {
 	Installed   bool   `json:"installed"` // aip is registered with it
 	Target      string `json:"target"`    // config file or command it changes
 	Detail      string `json:"detail,omitempty"`
+	// Command is the aip executable the tool is configured to start.
+	Command string `json:"command,omitempty"`
+	// Outdated means Command is not the expected executable; installing again fixes it.
+	Outdated bool `json:"outdated,omitempty"`
 }
 
 // Integration knows how to detect and register aip with one tool.
@@ -50,6 +54,7 @@ func List(exe string) []Status {
 	for id, i := range all {
 		st := i.Status(exe)
 		st.ID = id
+		st.Outdated = st.Installed && st.Command != "" && !samePath(st.Command, exe)
 		out = append(out, st)
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].ID < out[b].ID })

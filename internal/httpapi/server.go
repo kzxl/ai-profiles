@@ -186,6 +186,9 @@ func (s *Server) routes() http.Handler {
 	})
 	api("POST /api/profiles/{tool}/{name}/login", s.login)
 	api("POST /api/profiles/{tool}/{name}/terminal", s.terminal)
+	api("POST /api/profiles/{tool}/{name}/probe", func(r *http.Request) (any, error) {
+		return s.svc.Probe(r.PathValue("tool"), r.PathValue("name"), false)
+	})
 
 	api("GET /api/logins", func(*http.Request) (any, error) { return s.svc.Logins(), nil })
 	api("GET /api/logins/{id}", func(r *http.Request) (any, error) { return s.svc.Login(r.PathValue("id")) })

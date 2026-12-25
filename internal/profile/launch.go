@@ -31,7 +31,7 @@ func RunInteractive(a *adapter.Adapter, p Profile, args []string) (int, error) {
 	}
 	cmd := platform.Command(context.Background(), exe, args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	cmd.Env = platform.MergeEnv(a.ProfileEnv(p.Home, p.IsDefault))
+	cmd.Env = platform.MergeEnv(p.LaunchEnv(a))
 	err = cmd.Run()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) {
@@ -58,7 +58,7 @@ func WriteShim(a *adapter.Adapter, p Profile, binDir string) (string, error) {
 		return "", err
 	}
 	lines := []string{"@echo off", "setlocal"}
-	for k, v := range a.ProfileEnv(p.Home, p.IsDefault) {
+	for k, v := range p.LaunchEnv(a) {
 		lines = append(lines, fmt.Sprintf(`set "%s=%s"`, k, v))
 	}
 	lines = append(lines, a.Executable+" %*")
