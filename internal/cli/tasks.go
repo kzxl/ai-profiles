@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"aip/internal/task"
 )
@@ -18,6 +19,9 @@ func init() {
 		Summary: "run one headless task, print the result as JSON\n" +
 			"      flags: --cwd dir --sandbox s --model m --effort e --worktree --instructions s|@file --mcp a,b\n" +
 			"             --retries n --timeout sec --wait-cooldown | --ignore-cooldown", Run: cmdExec})
+	Register(&Command{Name: "compare", Group: g, Args: "<tool/name,tool/name,...> [--cwd dir] [--worktree] [--timeout sec] [prompt...|-]",
+		Summary: "run one prompt on each listed profile (2-6) and print the results side by side as JSON;\n" +
+			"      read-only unless --worktree; a profile that cannot run is reported, never replaced", Run: cmdCompare})
 	Register(&Command{Name: "changes", Group: g, Args: "<id> [--patch]", Summary: "files a task changed (and the diff)", Run: cmdChanges})
 	Register(&Command{Name: "apply", Group: g, Args: "<id>", Summary: "apply a worktree task's changes to the repository, remove the worktree", Run: cmdApply})
 	Register(&Command{Name: "discard", Group: g, Args: "<id>", Summary: "delete a worktree task's worktree and branch", Run: cmdDiscard})
@@ -87,6 +91,52 @@ func cmdExec(env *Env, args []string) error {
 	return env.finishTask(env.Svc.StartTask(task.Request{Tool: pos[0], Profile: pos[1], Prompt: prompt, Cwd: *cwd,
 		Sandbox: *sandbox, Model: *model, Effort: *effort, Retries: *retries, IgnoreCooldown: *ignore, WaitCooldown: *waitCD,
 		Worktree: *worktree, Instructions: instructions, MCPServers: splitTags(*mcp), TimeoutSec: *timeout, Source: "cli"}, true))
+}
+
+// cmdCompare runs one prompt on the listed profiles, waits, and prints every result.
+func cmdCompare(env *Env, args []string) error {
+	fs := flag.NewFlagSet("compare", flag.ContinueOnError)
+	cwd := fs.String("cwd", ".", "")
+	worktree := fs.Bool("worktree", false, "")
+	timeout := fs.Int("timeout", 0, "")
+	instr := fs.String("instructions", "", "")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if err := need(pos, 1, "compare <tool/name,tool/name,...> [prompt...|-]"); err != nil {
+		return err
+	}
+	prompt, err := readPrompt(env, pos[1:])
+	if err != nil {
+		return err
+	}
+	instructions, err := readArgOrFile(*instr)
+	if err != nil {
+		return err
+	}
+	sandbox := ""
+	if *worktree {
+		sandbox = "workspace-write"
+	}
+	res, err := env.Svc.Compare(task.Request{Prompt: prompt, Cwd: *cwd, Sandbox: sandbox, Worktree: *worktree,
+		Instructions: instructions, TimeoutSec: *timeout, Source: "cli"}, splitTags(pos[0]))
+	if err != nil {
+		return err
+	}
+	// The runs live in this process, so wait for all of them.
+	for i, r := range res.Runs {
+		for r.Task != nil && !r.Task.Status.Done() {
+			time.Sleep(time.Second)
+			t, err := env.Svc.Task(r.Task.ID)
+			if err != nil {
+				return err
+			}
+			r.Task = &t
+		}
+		res.Runs[i] = r
+	}
+	return printJSON(env.Stdout, res)
 }
 
 // readArgOrFile returns s, or the contents of the file when s is "@path".

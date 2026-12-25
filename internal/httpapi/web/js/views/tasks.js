@@ -80,6 +80,7 @@ export default {
         tk.workspace && [t('tk.meta.workspace'), wsLabel(tk.workspace)],
         tk.tokens && [t('tk.meta.tokens'), esc(tokensLabel(tk.tokens))],
         (tk.mcpServers || []).length && [t('tk.meta.mcp'), esc(tk.mcpServers.join(', '))],
+        tk.group && [t('tk.meta.group'), `<a href="#/compare/${enc(tk.group)}">${esc(t('cmp.view'))}</a>`],
         tk.resumeOf && [t('tk.meta.resumeOf'), `<a href="#/tasks/${esc(tk.resumeOf)}">${esc(tk.resumeOf)}</a>`],
         tk.sessionId && [t('tk.meta.session'), `<code class="small">${esc(tk.sessionId)}</code>`],
       ].filter(Boolean);
@@ -242,7 +243,7 @@ export default {
 
 const fmtNum = (n) => Number(n || 0).toLocaleString();
 
-function tokensLabel(x) {
+export function tokensLabel(x) {
   let s = t('tk.tokens', { in: fmtNum(x.input), out: fmtNum(x.output) });
   if (x.cached) s += ` (${fmtNum(x.cached)} ${t('sx.cached')})`;
   if (x.costUsd) s += ` · $${x.costUsd.toFixed(4)}`;

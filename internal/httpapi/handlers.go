@@ -149,7 +149,19 @@ func (s *Server) listTasks(r *http.Request) (any, error) {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	return s.svc.Tasks(task.Filter{Tool: q.Get("tool"), Profile: q.Get("profile"), Status: task.Status(q.Get("status")),
-		Source: q.Get("source"), Query: q.Get("q"), Offset: offset, Limit: limit})
+		Source: q.Get("source"), Group: q.Get("group"), Query: q.Get("q"), Offset: offset, Limit: limit})
+}
+
+func (s *Server) compareTasks(r *http.Request) (any, error) {
+	in, err := body[struct {
+		task.Request
+		Profiles []string `json:"profiles"`
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	in.Request.Source = "http"
+	return s.svc.Compare(in.Request, in.Profiles)
 }
 
 func (s *Server) startTask(r *http.Request) (any, error) {
@@ -161,6 +173,7 @@ func (s *Server) startTask(r *http.Request) (any, error) {
 		return nil, err
 	}
 	in.Request.Source = "http"
+	in.Request.Group = ""
 	return s.svc.StartTask(in.Request, in.Wait)
 }
 

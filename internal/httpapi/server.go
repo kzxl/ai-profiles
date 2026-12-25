@@ -197,6 +197,7 @@ func (s *Server) routes() http.Handler {
 	api("GET /api/tasks", s.listTasks)
 	api("POST /api/tasks", s.startTask)
 	api("POST /api/tasks/prune", s.pruneTasks)
+	api("POST /api/compare", s.compareTasks)
 	api("GET /api/tasks/{id}", s.getTask)
 	api("POST /api/tasks/{id}/cancel", func(r *http.Request) (any, error) { return ok(s.svc.CancelTask(r.PathValue("id"))) })
 	api("POST /api/tasks/{id}/rerun", func(r *http.Request) (any, error) { return s.svc.RerunTask(r.PathValue("id"), "http", false) })

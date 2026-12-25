@@ -64,6 +64,8 @@ type Request struct {
 	Instructions string `json:"instructions,omitempty"`
 	// MCPServers enables MCP server presets (defined by the user in settings) by name.
 	MCPServers []string `json:"mcpServers,omitempty"`
+	// Group links tasks started together, e.g. one prompt compared across profiles.
+	Group string `json:"group,omitempty"`
 }
 
 // Tokens are the token counts and cost reported by the CLI for one task.
@@ -107,6 +109,7 @@ type Task struct {
 	Tokens       *Tokens        `json:"tokens,omitempty"`
 	Instructions bool           `json:"instructions,omitempty"` // instructions.txt was given
 	MCPServers   []string       `json:"mcpServers,omitempty"`
+	Group        string         `json:"group,omitempty"`
 }
 
 const (
@@ -143,7 +146,7 @@ func create(req Request, format string) (Task, error) {
 	t := Task{ID: newID(), Tool: req.Tool, Profile: req.Profile, Cwd: req.Cwd, Sandbox: req.Sandbox, Format: format,
 		Model: req.Model, Effort: req.Effort, Source: req.Source, Status: Queued, PromptPreview: preview(req.Prompt),
 		Created: time.Now(), RunnerPID: os.Getpid(), TimeoutSec: req.TimeoutSec, ResumeOf: req.ResumeTask, Retries: req.Retries,
-		Instructions: strings.TrimSpace(req.Instructions) != "", MCPServers: req.MCPServers}
+		Instructions: strings.TrimSpace(req.Instructions) != "", MCPServers: req.MCPServers, Group: req.Group}
 	if err := os.MkdirAll(Dir(t.ID), 0o700); err != nil {
 		return t, err
 	}
@@ -220,6 +223,7 @@ type Filter struct {
 	Profile string
 	Status  Status
 	Source  string
+	Group   string
 	Query   string // case-insensitive match on the prompt preview
 	Since   time.Time
 	Offset  int
@@ -230,6 +234,7 @@ func (f Filter) match(t Task) bool {
 	return (f.Tool == "" || t.Tool == f.Tool) &&
 		(f.Profile == "" || t.Profile == f.Profile) &&
 		(f.Status == "" || t.Status == f.Status) &&
+		(f.Group == "" || t.Group == f.Group) &&
 		(f.Source == "" || t.Source == f.Source || strings.HasPrefix(t.Source, f.Source+":")) &&
 		(f.Since.IsZero() || !t.Created.Before(f.Since)) &&
 		(f.Query == "" || strings.Contains(strings.ToLower(t.PromptPreview+" "+t.ID), strings.ToLower(f.Query)))

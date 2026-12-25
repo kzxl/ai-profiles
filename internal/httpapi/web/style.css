@@ -311,3 +311,11 @@ svg.chart .grid { stroke: var(--line); stroke-width: 1; }
 .scan-table input[name=pname] { width: 9em; }
 #scanResult .callout { margin-bottom: 6px; }
 #scanResult ul { margin: 4px 0 4px 18px; }
+
+/* compare */
+.cmp-grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: 12px; margin-top: 12px; align-items: start; }
+.cmp-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cmp-card .result { max-height: 70vh; overflow: auto; }
+@media (max-width: 900px) { .cmp-grid { grid-template-columns: 1fr; } }
+.plain-list { list-style: none; padding: 0; margin: 0; }
+.plain-list li { padding: 6px 0; border-bottom: 1px solid var(--line); }
