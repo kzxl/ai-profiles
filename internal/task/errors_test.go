@@ -15,6 +15,7 @@ func TestClassify(t *testing.T) {
 		"exit status 2: something odd":                                      KindOther,
 		"Claude AI usage limit reached|1798110600":                          KindRateLimited,
 		"Your credit balance is too low to access the Anthropic API":        KindOutOfCredits,
+		"This account requires setting the GOOGLE_CLOUD_PROJECT env var":    KindAuth,
 	}
 	for text, want := range cases {
 		if got := Classify(nil, text); got != want {

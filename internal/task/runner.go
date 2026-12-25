@@ -347,7 +347,11 @@ type diagnosis struct {
 func (j *Job) diagnose(runErr error) diagnosis {
 	id, spec := j.Task.ID, j.adapter.Exec
 	msg := eventError(id, spec.ErrorEvents)
-	tail := strings.TrimSpace(Stderr(id, 600))
+	full := strings.TrimSpace(Stderr(id, 16<<10))
+	tail := longURLRe.ReplaceAllString(full, "<url>")
+	if len(tail) > 600 {
+		tail = strings.ToValidUTF8(tail[len(tail)-600:], "")
+	}
 	err := runErr
 	switch {
 	case msg != "":
@@ -355,7 +359,7 @@ func (j *Job) diagnose(runErr error) diagnosis {
 	case tail != "":
 		err = fmt.Errorf("%w: %s", runErr, tail)
 	}
-	text := strings.Join([]string{msg, tail, lastMessage(id, spec.LastMessage)}, "\n")
+	text := strings.Join([]string{msg, full, lastMessage(id, spec.LastMessage)}, "\n")
 	d := diagnosis{err: err, kind: Classify(j.adapter, text), retryAt: RetryAt(text, time.Now())}
 	if u := eventUsage(id, spec.UsageEvent); u != nil {
 		if until := u.LimitedUntil(); !until.IsZero() {

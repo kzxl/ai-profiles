@@ -30,8 +30,10 @@ type errorKind struct {
 var builtinKinds = []errorKind{
 	{KindOutOfCredits, regexp.MustCompile(`(?i)credits?[ _](are |have been )?(depleted|exhausted)|out of credits|insufficient[ _](credits|balance|quota|funds)|credit balance is too low|payment required|\b402\b|billing (hard )?limit`)},
 	{KindRateLimited, regexp.MustCompile(`(?i)rate[ _-]?limit|too many requests|\b429\b|usage limit|hit your .{0,40}limit|limit (reached|exceeded)|quota (exceeded|exhausted)|resource[ _]?exhausted|overloaded|try again (in|at|later)`)},
-	{KindAuth, regexp.MustCompile(`(?i)not (signed|logged) in|unauthori[sz]ed|\b401\b|invalid (api[ _-]?key|token|credentials)|authentication (failed|required|error)|please (log|sign) ?in|login required|(token|session|credentials?) (has |have )?expired|refresh token`)},
+	{KindAuth, regexp.MustCompile(`(?i)not (signed|logged) in|unauthori[sz]ed|\b401\b|invalid (api[ _-]?key|token|credentials)|authentication (failed|required|error)|please (log|sign) ?in|login required|(token|session|credentials?) (has |have )?expired|refresh token|waiting for authentication|requires setting the GOOGLE_CLOUD_PROJECT`)},
 }
+
+var longURLRe = regexp.MustCompile(`https?://\S{80,}`)
 
 // Classify returns the error kind for a failure message.
 func Classify(a *adapter.Adapter, text string) string {
