@@ -1,5 +1,7 @@
 # ai-profiles (`aip`)
 
+[Tiếng Việt](README.vi.md) · [Architecture](ARCHITECTURE.md) · [Changelog](CHANGELOG.md)
+
 Keep several of **your own, legitimately purchased** AI CLI accounts logged in on one machine, run them side by side, and let agent orchestrators run headless tasks on a chosen account.
 
 Each profile gets its own isolated home for the CLI, selected through the CLI's official home variables and set only for the child process. One `aip.exe` provides:
@@ -35,11 +37,22 @@ For one person keeping their own accounts apart (personal, work, per client). By
 
 Sharing accounts, reselling access, or rotating accounts to get around usage limits violates the providers' terms. Check the current terms of your plans.
 
-## Build
+## Install
+
+Download `aip.exe` from the [latest release](https://github.com/kzxl/ai-profiles/releases/latest) and put it in a folder on your `PATH`, or build it:
 
 ```powershell
 go build -o bin\aip.exe ./cmd/aip      # Go 1.26+
 go test ./...
+```
+
+Windows is the main target (Web UI, notifications, console windows, Windows Terminal); the core also builds on Linux and macOS. Data lives in `%USERPROFILE%\.ai-profiles` (see [Data layout](#data-layout)). Quick start:
+
+```powershell
+aip add claude work        # new isolated profile, then log in inside it
+aip list                   # every profile with its account, login state and usage
+aip serve                  # Web UI
+aip connect install cursor # let Cursor's agent run tasks on your profiles (MCP)
 ```
 
 ## Profiles
@@ -170,6 +183,15 @@ aip compare codex/work,claude/home --cwd . "Explain main.go"   # same prompt on 
 aip template list; aip template run "nightly review"          # templates are created in the Web UI
 ```
 
+**z-crew.** [z-crew](https://github.com/kzxl/z-plugin) (1.23.0+) has an `aip-cli` driver: a crew member runs `aip exec --stream` on one fixed profile, so the crew's agents use your own accounts. Example member in the z-crew roster:
+
+```json
+{ "id": "aip-claude", "driver": "aip-cli", "binaryOverride": "C:\\Users\\<you>\\.ai-profiles\\runtime\\aip.exe",
+  "customArgs": ["claude/default"], "permissionMode": "auto_edit", "maxConcurrency": 2 }
+```
+
+These members are dispatched by `memberId` only: z-crew never picks them by role, never uses them as a fallback, and never fails over from them. A profile in cooldown fails the job with aip's reason; z-crew's `full` permission mode is refused.
+
 ## Data layout
 
 `%USERPROFILE%\.ai-profiles` (override with `AIP_HOME`):
@@ -193,3 +215,7 @@ aip template list; aip template run "nightly review"          # templates are cr
 Shared between profiles (linked from the default home): adapter `sharedAssets`, for example Codex `AGENTS.md` and `skills`, Claude `CLAUDE.md`, `skills`, `agents`, `commands`. Never shared: credentials, sessions, history, settings and state files. New Codex profiles get `cli_auth_credentials_store = "file"` because the OS keyring entry is not scoped by `CODEX_HOME`.
 
 Isolation covers each CLI's config, login and history only. The agents still run as your Windows user and can read and write any file that user can; use the `read-only` sandbox, or a separate Windows user / WSL / VM, when that matters.
+
+## License
+
+[MIT](LICENSE)
