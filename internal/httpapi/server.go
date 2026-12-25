@@ -164,6 +164,8 @@ func (s *Server) routes() http.Handler {
 	api("POST /api/profiles", s.addProfile)
 	api("GET /api/profiles/discover", s.discoverProfiles)
 	api("POST /api/profiles/import", s.importProfile)
+	api("GET /api/backup", func(*http.Request) (any, error) { return s.svc.ExportBackup() })
+	api("POST /api/backup/restore", s.restoreBackup)
 	api("PATCH /api/profiles/{tool}/{name}", s.updateProfile)
 	api("DELETE /api/profiles/{tool}/{name}", s.removeProfile)
 	api("DELETE /api/profiles/{tool}/{name}/cooldown", func(r *http.Request) (any, error) {

@@ -1,4 +1,4 @@
-import { $, api, confirmDialog, emit, esc, execTools, guarded, store, token, toast } from '../core.js';
+import { $, api, confirmDialog, emit, esc, execTools, guarded, modal, store, token, toast } from '../core.js';
 import { getLang, languages, t } from '../i18n.js';
 import { pruneModal } from './tasks.js';
 
@@ -45,6 +45,15 @@ export default {
         <label>${esc(t('st.retention'))}<input name="days" type="number" min="0" max="3650" placeholder="0"><small class="muted">${esc(t('st.retentionHint'))}</small></label>
         <button type="submit">${esc(t('common.save'))}</button>
         <button type="button" class="ghost" id="stPrune">${esc(t('tk.prune'))}</button></form></section>
+      <section class="panel"><h2>${esc(t('st.backup'))}</h2>
+        <p class="muted small">${esc(t('st.backupHint'))}</p>
+        <div class="row wrap gap"><button class="ghost" id="stExport">${esc(t('st.export'))}</button></div>
+        <form id="stRestore" class="form">
+          <label>${esc(t('st.restoreFile'))}<input type="file" name="file" accept=".json,application/json" required></label>
+          <label class="check"><input type="checkbox" name="create"> ${esc(t('st.restoreCreate'))}</label>
+          <label class="check"><input type="checkbox" name="settings"> ${esc(t('st.restoreSettings'))}</label>
+          <div class="row end"><button type="submit">${esc(t('st.restore'))}</button></div>
+        </form></section>
       <section class="panel"><h2>${esc(t('st.about'))}</h2><dl class="meta">
         <div><dt>${esc(t('st.version'))}</dt><dd>${esc(info.version)}</dd></div>
         <div><dt>${esc(t('st.dataRoot'))}</dt><dd><code>${esc(info.dataRoot)}</code></dd></div>
@@ -148,5 +157,31 @@ export default {
       document.body.innerHTML = `<div class="stopped"><h1>aip</h1><p>${esc(t('st.stopped'))}</p></div>`;
     }));
     $('#stPrune', root).addEventListener('click', () => pruneModal());
+    $('#stExport', root).addEventListener('click', () => guarded(async () => {
+      const b = await api('GET', '/api/backup');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(b, null, 2)], { type: 'application/json' }));
+      a.download = `aip-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      toast(t('st.exported', { n: b.profiles.length }) + (b.redacted?.length ? ' · ' + t('st.redacted', { list: b.redacted.join(', ') }) : ''));
+    }));
+    const rf = $('#stRestore', root);
+    rf.addEventListener('submit', (e) => {
+      e.preventDefault();
+      guarded(async () => {
+        let backup;
+        try { backup = JSON.parse(await rf.file.files[0].text()); } catch (err) { throw new Error(t('st.restoreInvalid', { e: err.message })); }
+        const r = await api('POST', '/api/backup/restore', { backup, create: rf.create.checked, settings: rf.settings.checked });
+        const line = (key, list) => list.length ? `<p><b>${esc(t(key))}</b>: ${esc(list.join(', '))}</p>` : '';
+        modal({
+          title: t('st.restoreDone'),
+          body: line('st.rs.updated', r.updated) + line('st.rs.created', r.created) + line('st.rs.skipped', r.skipped)
+            + (r.settings ? `<p>${esc(t('st.rs.settings'))}</p>` : '')
+            + r.errors.map((x) => `<p class="callout fail small">${esc(x)}</p>`).join(''),
+          actions: [{ label: t('common.close') }],
+        });
+      });
+    });
   },
 };

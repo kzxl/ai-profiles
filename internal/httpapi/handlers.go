@@ -81,6 +81,17 @@ func (s *Server) importProfile(r *http.Request) (any, error) {
 	return map[string]any{"profile": p, "checks": warn}, nil
 }
 
+func (s *Server) restoreBackup(r *http.Request) (any, error) {
+	in, err := body[struct {
+		Backup app.Backup `json:"backup"`
+		app.RestoreOptions
+	}](r)
+	if err != nil {
+		return nil, err
+	}
+	return s.svc.RestoreBackup(in.Backup, in.RestoreOptions)
+}
+
 func (s *Server) updateProfile(r *http.Request) (any, error) {
 	in, err := body[profile.UpdateOptions](r)
 	if err != nil {

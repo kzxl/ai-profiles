@@ -16,7 +16,7 @@ import (
 )
 
 type Settings struct {
-	DefaultTimeoutSec int    `json:"defaultTimeoutSec,omitempty"`
+	DefaultTimeoutSec int `json:"defaultTimeoutSec,omitempty"`
 	// TaskRetentionDays deletes finished tasks older than this (0 = keep all).
 	TaskRetentionDays int    `json:"taskRetentionDays,omitempty"`
 	DefaultSandbox    string `json:"defaultSandbox,omitempty"`
