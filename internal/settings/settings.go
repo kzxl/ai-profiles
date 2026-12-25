@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -78,6 +79,16 @@ func Load() (Settings, error) {
 func (s Settings) validate() error {
 	if s.DefaultTimeoutSec < 0 || s.DefaultTimeoutSec > 24*3600 {
 		return errors.New("defaultTimeoutSec must be between 0 and 86400")
+	}
+	if s.DefaultSandbox != "" && s.DefaultSandbox != "read-only" && s.DefaultSandbox != "workspace-write" {
+		return errors.New("defaultSandbox must be read-only or workspace-write")
+	}
+	if s.ServeAddr != "" {
+		host, port, err := net.SplitHostPort(s.ServeAddr)
+		ip := net.ParseIP(host)
+		if err != nil || port == "" || (host != "localhost" && (ip == nil || !ip.IsLoopback())) {
+			return errors.New("serveAddr must be a loopback host:port, e.g. 127.0.0.1:7878")
+		}
 	}
 	for name, p := range s.MCPPresets {
 		if !PresetNameRe.MatchString(name) {
