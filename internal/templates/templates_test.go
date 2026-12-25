@@ -56,6 +56,12 @@ func TestDue(t *testing.T) {
 	if Due(daily, mon9.Add(2*time.Hour)) {
 		t.Fatal("missed slot replayed")
 	}
+	late := daily
+	enabled := mon9.Add(5 * time.Minute)
+	late.Since = &enabled
+	if Due(late, mon9.Add(10*time.Minute)) {
+		t.Fatal("slot before the schedule was enabled ran")
+	}
 	ran := mon9.Add(time.Minute)
 	daily.LastRun = &ran
 	if Due(daily, mon9.Add(10*time.Minute)) {

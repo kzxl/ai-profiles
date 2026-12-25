@@ -29,6 +29,8 @@ flowchart TD
     App --> Task
     App --> Integration
     App --> Settings
+    App --> Templates["internal/templates"]
+    Templates --> Task
     App --> Notify
     Task --> GitWS
     Task --> Profile
@@ -62,9 +64,10 @@ Dependencies point downward only. Transports never touch profile or task interna
 | `initcfg` | Writes and verifies required settings in new profiles. Format registry keyed by `initConfig[].format`. |
 | `profile` | `profiles.json` store (locked, atomic), add/update/remove, interactive launch, shims, Windows Terminal fragment, doctor with checker and fixer registries. `discover.go`: finds existing homes (adapter `discover` globs and markers, home variables in the environment and in shell scripts, unregistered folders, extra folders) and imports one without changing it. |
 | `task` | Headless tasks: validation (profile defaults, model/effort, cooldown, version guard), on-disk records, runner with per-profile parallel slots, error classification and same-profile retries, resume by session id, filters/prune, cancel via marker file, orphan detection, change signature. Workspaces (`workspace.go`): worktree per task or in-place change recording, apply/discard/revert. Waiting for a cooldown (`NotBefore`), per-task instructions and MCP config files, token accounting from events. |
-| `settings` | `<root>/settings.json` (default sandbox, timeout, listen address, notifications, MCP presets). Validated on save. |
+| `settings` | `<root>/settings.json` (default sandbox, timeout, loopback listen address, notifications and usage-alert threshold, task retention, MCP presets). Validated on save. |
+| `templates` | `<root>/templates.json` (locked): saved task requests and schedules (`At`+`Days` or `EveryMin` ≥ 30). `Due` decides whether a schedule fires; missed runs older than `CatchUp` are skipped, not replayed. Never stores resume, cooldown-override or source fields. |
 | `integration` | Registers aip's MCP server with other tools (Cursor, Codex, Claude Code). Registry of `Integration{Status, Install}`; installs back up the target first. |
-| `app` | Facade combining the above, plus login sessions (background `login` with URL/code capture), routing status (`ProfileStatuses`, `SuggestProfiles`, `Models`, `Tools`), stats and `StatsHistory`, tool updates, notifications (`Runner.OnFinish`, `WatchCooldowns`), MCP client registry, server state and autostart. The only API transports use. |
+| `app` | Facade combining the above, plus login sessions (background `login` with URL/code capture), routing status (`ProfileStatuses`, `SuggestProfiles`, `Models`, `Tools`), stats and `StatsHistory`, tool updates, notifications (`Runner.OnFinish`, `WatchCooldowns`, usage alerts), `Maintain` (hourly retention prune that keeps unreviewed worktrees), `RunSchedules` (every 30 s; a due template runs on its own profile or is skipped with the reason recorded), `Compare` (one request on each chosen profile, linked by `task.Group`, read-only unless worktree), backup export/restore without credentials, MCP client registry, server state and autostart. The only API transports use. |
 | `cli` / `httpapi` / `mcpserver` | Translate their protocol into `app.Service` calls. Each has its own command/route/tool registry. |
 | `httpapi/web` | Embedded UI as ES modules: `core.js` (API, SSE, modal), `i18n.js`, `markdown.js`, `timeline.js`, one module per view in `views/` registered in `main.js`. |
 

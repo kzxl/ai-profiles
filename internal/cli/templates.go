@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	Register(&Command{Name: "template", Group: "Tasks", Args: "list [--json] | run <name> | remove <name>",
+	Register(&Command{Name: "template", Group: "Tasks (for agents/orchestrators)", Args: "list [--json] | run <name> | remove <name>",
 		Summary: "saved tasks (create and schedule them in the Web UI); schedules run while aip serve runs", Run: cmdTemplate})
 }
 

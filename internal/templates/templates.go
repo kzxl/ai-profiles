@@ -223,7 +223,7 @@ func Due(t Template, now time.Time) bool {
 	if len(s.Days) > 0 && !slices.Contains(s.Days, days[slot.Weekday()]) {
 		return false
 	}
-	if now.Before(slot) || now.Sub(slot) > CatchUp {
+	if now.Before(slot) || now.Sub(slot) > CatchUp || (t.Since != nil && t.Since.After(slot)) {
 		return false
 	}
 	return t.LastRun == nil || t.LastRun.Before(slot)

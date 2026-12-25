@@ -85,16 +85,20 @@ aip serve --background             # no console window; aip serve --status / --s
 aip autostart on                   # start the background server at Windows login (HKCU Run key)
 ```
 
-Live updates (server-sent events), Vietnamese/English, light/dark theme, responsive layout, keyboard shortcuts (`g o/p/r/t/x/d/c/s`, `/`, `?`, Ctrl+Enter).
+Live updates (server-sent events), Vietnamese/English, light/dark theme, responsive layout, keyboard shortcuts (`g o/p/r/t/k/m/x/d/c/s`, `/`, `?`, Ctrl+Enter).
 
 - **Overview**: running/queued, 24h success and failures, load per profile, cooldowns, last error, connected orchestrators, tasks per source, installed CLI versions with "Check for updates" and "Update".
 - **Profiles**: one card per account with login state, health from Doctor, tags, default model/effort, cooldown (with Clear), plan usage bars and reset times, parallel limit and last error. Edit (✎) works for the default profile too (metadata only). Login runs in the background and shows the sign-in URL or device code in the page; CLIs with interactive-only login open a console window. Remove asks whether to keep the folder; deleting requires typing the name.
-- **Run task**: model and effort suggestions (from the tool's model cache), retries, private git worktree, "wait for the cooldown" or "run anyway" for a profile in cooldown, extra instructions and MCP presets, recent folders, prompt templates (stored in the browser), Ctrl+Enter. "Continue" resumes a task's session on the same profile.
+- **Run task**: model and effort suggestions (from the tool's model cache), retries, private git worktree, "wait for the cooldown" or "run anyway" for a profile in cooldown, extra instructions and MCP presets, recent folders, templates (saved on the server with the profile and options, or the prompt only), Ctrl+Enter. "Continue" resumes a task's session on the same profile.
 - **Tasks**: filters (status, profile, source), search, pagination, durations; detail with the final message as Markdown, error kind and retry time, tokens and cost, a timeline per CLI format (Codex, Claude/Grok/Qwen, OpenCode, Gemini: messages, thinking, tools, commands, file changes, rate-limit notices, retries, token usage), **Changes** (files with +/−, colored diff, Apply / Discard for worktrees, Revert for in-place edits), the prompt with its instructions, and raw events. Run again, continue, edit & run, cancel, clean up old tasks.
+- **Compare**: tick 2–6 profiles, run one prompt on each and read the answers side by side (status, duration, tokens, changed files). Read-only unless each run gets its own worktree. A profile that is cooling down or busy is reported, never swapped for another.
+- **Templates**: saved tasks with Run now, Open in the Run form, and a schedule (at HH:MM on chosen days, or every N ≥ 30 minutes). Schedules run while `aip serve` runs, only on the template's own profile: if it is cooling down or the previous run is still going, that run is skipped and the reason is shown. Missed runs older than an hour are not replayed.
 - **Statistics**: tasks, failures, limits, tokens, cost and run time per day and per profile (7/30/90 days).
 - **Doctor**: checks with one-click fixes (relink shared assets, rewrite required settings).
 - **Connect agents**: one-click MCP setup for Cursor (`~/.cursor/mcp.json`), Codex (`~/.codex/config.toml`) and Claude Code (`claude mcp add`); each file is backed up first and only changed when you click. MCP self-test, connected clients, manual snippets.
-- **Settings**: default sandbox and timeout, listen address, notifications, MCP presets, autostart, regenerate token, stop server.
+- **Settings**: default sandbox and timeout, listen address (loopback only), notifications, plan-usage alert threshold, automatic cleanup of tasks older than N days (worktrees with unreviewed changes are kept), MCP presets, backup/restore, autostart, regenerate token, stop server.
+
+**Backup.** Settings → Backup (or `aip backup export [file]`, `aip backup restore <file> [--create] [--settings]`) saves aip's own metadata: profile tags, notes, default model/effort, parallel limits and settings. It never contains logins, tokens or profile folders; the webhook URL and MCP preset `env`/`headers` are left out. Restore updates matching profiles, optionally creates missing ones (empty, log in again) and keeps this PC's secrets.
 
 Windows has no tray icon; use `--background` + autostart, and stop from Settings or `aip serve --stop`.
 
@@ -114,7 +118,7 @@ Headless tasks run the CLI's non-interactive mode (see the table above) in the c
 
 **Instructions and MCP servers.** `instructions` adds a system prompt for one task (Claude `--append-system-prompt-file`, Grok `--rules`, Qwen `--append-system-prompt`; other CLIs get it in front of the prompt). `mcpServers` enables MCP servers by name, **only from the presets you define in Settings** (Claude-style `{"name": {"command": ..., "args": [...]}}` or `{"url": ...}`), because MCP servers run outside the CLI's sandbox; agents cannot pass their own commands. Supported by Claude Code (`--mcp-config`).
 
-**Notifications.** Windows notification and/or a webhook (JSON POST) when a task succeeds or fails and when a cooldown ends (the latter while `aip serve` runs). Configure in Settings; `aip notify test`.
+**Notifications.** Windows notification and/or a webhook (JSON POST) when a task succeeds or fails and when a cooldown ends, and optionally when a profile's plan usage passes a threshold (the last two while `aip serve` runs). The usage alert only informs you; aip does not switch profiles. Configure in Settings; `aip notify test`.
 
 **Tokens and cost.** Read from each CLI's own events (Codex, Claude, Grok, OpenCode, Gemini, Qwen; cost only where the CLI reports it) and stored on the task. `aip stats` or the Statistics page.
 
@@ -135,7 +139,7 @@ curl -X POST http://127.0.0.1:7878/api/tasks -H "Authorization: Bearer $TOKEN" \
   -d '{"tool":"codex","profile":"work","cwd":"E:/repo","prompt":"Summarize this repo","wait":true}'
 ```
 
-Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/tasks/{id}/patch`, `POST /api/tasks/{id}/apply|discard|revert`, `GET /api/stats`, `GET /api/stats/history?days=30`, plus the management routes used by the UI (`GET /api/profiles/discover?path=`, `POST /api/profiles/import`, `POST /api/tools/{tool}/update`, `POST /api/notify/test`, settings, ...).
+Endpoints: `GET /api/tools?latest=1`, `GET /api/models?tool=`, `GET /api/profiles` (with routing status), `GET /api/suggest?tool=&tags=a,b`, `DELETE /api/profiles/{tool}/{name}/cooldown`, `GET|POST /api/tasks` (`?status=&profile=&source=&q=&offset=&limit=`; body `resumeTask` to continue), `GET /api/tasks/{id}?events=50`, `GET /api/tasks/{id}/stream?offset=0` (SSE), `POST /api/tasks/{id}/cancel|rerun`, `GET /api/tasks/{id}/patch`, `POST /api/tasks/{id}/apply|discard|revert`, `GET /api/stats`, `GET /api/stats/history?days=30`, `POST /api/compare` (`{"profiles":["codex/work","claude/home"],"cwd":...,"prompt":...}`; list with `GET /api/tasks?group=`), `GET /api/templates`, `PUT|DELETE /api/templates/{name}`, `POST /api/templates/{name}/run`, `GET /api/backup`, `POST /api/backup/restore`, plus the management routes used by the UI (`GET /api/profiles/discover?path=`, `POST /api/profiles/import`, `POST /api/tools/{tool}/update`, `POST /api/notify/test`, settings, ...).
 
 **CLI**:
 
@@ -151,6 +155,8 @@ aip resume <id> "Now add tests"                               # continue the sam
 aip rerun <id>; aip tasks; aip task <id> --events 50; aip cancel <id>
 aip stats --days 7                                             # tasks, tokens and cost per profile
 aip prune --days 30                                            # delete old finished tasks (and their worktrees)
+aip compare codex/work,claude/home --cwd . "Explain main.go"   # same prompt on each, results as JSON
+aip template list; aip template run "nightly review"          # templates are created in the Web UI
 ```
 
 ## Data layout
@@ -167,6 +173,7 @@ aip prune --days 30                                            # delete old fini
 - `bin\`: generated shims
 - `token`: HTTP API token
 - `settings.json`: defaults, notifications and MCP presets from the Settings page
+- `templates.json`: saved templates and their schedules
 - `serve.json`, `serve.log`: the running server (pid, address) and its output
 - `clients\`: connected MCP clients (removed when they exit)
 
