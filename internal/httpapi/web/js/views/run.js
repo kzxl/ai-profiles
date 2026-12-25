@@ -1,11 +1,16 @@
-import { $, api, esc, guarded, loadProfiles, modal, profileKey, store, toast } from '../core.js';
+import { $, api, enc, esc, guarded, loadProfiles, modal, profileKey, store, toast } from '../core.js';
 import { t } from '../i18n.js';
 
-const TPL_KEY = 'aipTemplates';
-const templates = {
-  list: () => { try { return JSON.parse(localStorage.getItem(TPL_KEY)) || []; } catch { return []; } },
-  save: (list) => localStorage.setItem(TPL_KEY, JSON.stringify(list)),
-};
+// Templates used to live in localStorage (prompt only); move them to the server once.
+const OLD_TPL_KEY = 'aipTemplates';
+async function migrateTemplates() {
+  let old = [];
+  try { old = JSON.parse(localStorage.getItem(OLD_TPL_KEY)) || []; } catch { /* ignore */ }
+  for (const x of old) {
+    if (x?.name && x?.prompt) await api('PUT', '/api/templates/' + enc(x.name), { request: { prompt: x.prompt } }).catch(() => {});
+  }
+  localStorage.removeItem(OLD_TPL_KEY);
+}
 
 export default {
   id: 'run', icon: '▶', key: 'r',
@@ -75,10 +80,39 @@ export default {
         }).catch(() => {});
       }
     };
-    const renderTemplates = () => {
-      const list = templates.list();
-      $('#tplSelect', root).innerHTML = `<option value="">${esc(list.length ? t('run.templates') + '…' : t('run.noTpl'))}</option>` +
-        list.map((x, i) => `<option value="${i}">${esc(x.name)}</option>`).join('');
+    let tpls = [];
+    const renderTemplates = async () => {
+      tpls = await api('GET', '/api/templates').catch(() => []);
+      $('#tplSelect', root).innerHTML = `<option value="">${esc(tpls.length ? t('run.templates') + '…' : t('run.noTpl'))}</option>` +
+        tpls.map((x, i) => `<option value="${i}">${esc(x.name)}${x.request.tool ? ' · ' + esc(x.request.tool + '/' + x.request.profile) : ''}</option>`).join('');
+    };
+    // Fills the form from a saved request (or a task's request).
+    const applyRequest = (r, { prompt = true } = {}) => {
+      if (r.tool && r.profile) {
+        const key = r.tool + '/' + r.profile;
+        if ([...sel.options].some((o) => o.value === key)) sel.value = key;
+        updateSandboxes();
+      }
+      if (r.cwd) $('#runCwd', root).value = r.cwd;
+      if (r.sandbox) $('#runSandbox', root).value = r.sandbox;
+      if (r.tool) {
+        form.model.value = r.model || '';
+        form.effort.value = r.effort || '';
+        form.retries.value = r.retries || 0;
+        form.timeoutMin.value = r.timeoutSec ? Math.round(r.timeoutSec / 60) : '';
+        form.worktree.checked = !!r.worktree;
+        form.instructions.value = r.instructions || '';
+        root.querySelectorAll('#runMcp input').forEach((i) => { i.checked = (r.mcpServers || []).includes(i.value); });
+        if (r.instructions || (r.mcpServers || []).length) $('#runAdvanced', root).open = true;
+      }
+      if (prompt) form.prompt.value = r.prompt || '';
+    };
+    const currentRequest = () => {
+      const [tool, profile] = sel.value.split('/');
+      return { tool, profile, cwd: $('#runCwd', root).value, sandbox: $('#runSandbox', root).value, worktree: form.worktree.checked,
+        model: form.model.value, effort: form.effort.disabled ? '' : form.effort.value, retries: Number(form.retries.value) || 0,
+        timeoutSec: (Number(form.timeoutMin.value) || 0) * 60, instructions: form.instructions.value.trim(),
+        mcpServers: [...root.querySelectorAll('#runMcp input:checked')].map((i) => i.value), prompt: form.prompt.value };
     };
 
     const fill = async () => {
@@ -127,39 +161,47 @@ export default {
           for (const el of [sel, $('#runCwd', root), $('#runSandbox', root)]) el.disabled = true;
         }
       }
-      renderTemplates();
+      await migrateTemplates();
+      await renderTemplates();
+      const wantTpl = route.query.get('template');
+      const tpl = wantTpl && tpls.find((x) => x.name === wantTpl);
+      if (tpl && !src) {
+        applyRequest(tpl.request);
+        $('#tplSelect', root).value = String(tpls.indexOf(tpl));
+      }
       form.prompt.focus();
     };
 
     sel.addEventListener('change', updateSandboxes);
     $('#tplSelect', root).addEventListener('change', (e) => {
-      const x = templates.list()[e.target.value];
-      if (x) form.prompt.value = x.prompt;
+      const x = tpls[e.target.value];
+      if (x) applyRequest(x.request, { prompt: true });
     });
     $('#tplSave', root).addEventListener('click', () => {
       if (!form.prompt.value.trim()) return form.prompt.focus();
+      const cur = tpls[$('#tplSelect', root).value];
       modal({
-        title: t('run.saveTpl'), body: `<form class="form" id="tplForm"><label>${esc(t('run.tplName'))}<input name="name" required></label></form>`,
-        actions: [{ label: t('common.cancel'), kind: 'ghost' }, { label: t('common.save'), onClick: (el) => {
-          const name = new FormData($('#tplForm', el)).get('name').trim();
+        title: t('run.saveTpl'), body: `<form class="form" id="tplForm">
+          <label>${esc(t('run.tplName'))}<input name="name" required maxlength="64" value="${esc(cur?.name || '')}"></label>
+          <label class="check"><input type="checkbox" name="full" checked> ${esc(t('run.tplFull'))}</label></form>`,
+        actions: [{ label: t('common.cancel'), kind: 'ghost' }, { label: t('common.save'), onClick: async (el) => {
+          const f = new FormData($('#tplForm', el));
+          const name = f.get('name').trim();
           if (!name) return false;
-          const list = templates.list().filter((x) => x.name !== name);
-          list.push({ name, prompt: form.prompt.value });
-          list.sort((a, b) => a.name.localeCompare(b.name));
-          templates.save(list);
-          renderTemplates();
+          const request = f.get('full') === 'on' && !resumeId ? currentRequest() : { prompt: form.prompt.value };
+          await api('PUT', '/api/templates/' + enc(name), { request, schedule: cur?.name === name ? cur.schedule : undefined });
+          await renderTemplates();
+          $('#tplSelect', root).value = String(tpls.findIndex((x) => x.name === name));
           toast(t('run.tplSaved'));
         } }],
       });
     });
-    $('#tplDelete', root).addEventListener('click', () => {
-      const i = $('#tplSelect', root).value;
-      if (i === '') return;
-      const list = templates.list();
-      list.splice(Number(i), 1);
-      templates.save(list);
-      renderTemplates();
-    });
+    $('#tplDelete', root).addEventListener('click', () => guarded(async () => {
+      const x = tpls[$('#tplSelect', root).value];
+      if (!x) return;
+      await api('DELETE', '/api/templates/' + enc(x.name));
+      await renderTemplates();
+    }));
     form.prompt.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); form.requestSubmit(); }
     });

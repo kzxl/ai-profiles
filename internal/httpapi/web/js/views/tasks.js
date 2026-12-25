@@ -5,7 +5,7 @@ import { Timeline } from '../timeline.js';
 
 const PAGE = 50;
 const STATUSES = ['queued', 'running', 'succeeded', 'failed', 'canceled', 'lost'];
-const SOURCES = ['cli', 'mcp', 'http'];
+const SOURCES = ['cli', 'mcp', 'http', 'schedule'];
 
 export default {
   id: 'tasks', icon: '☰', key: 't',

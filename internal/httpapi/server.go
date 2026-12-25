@@ -24,6 +24,7 @@ import (
 
 	"aip/internal/app"
 	"aip/internal/platform"
+	"aip/internal/templates"
 )
 
 //go:embed web
@@ -92,6 +93,7 @@ func ListenAndServe(ctx context.Context, svc *app.Service, addr string, onReady 
 	}()
 	go svc.WatchCooldowns(ctx)
 	go svc.Maintain(ctx)
+	go svc.RunSchedules(ctx)
 	base := "http://127.0.0.1:" + port + "/"
 	_ = app.WriteServerState(app.ServerState{PID: os.Getpid(), Addr: ln.Addr().String(), URL: base, Started: time.Now()})
 	defer app.ClearServerState()
@@ -164,6 +166,17 @@ func (s *Server) routes() http.Handler {
 	api("POST /api/profiles", s.addProfile)
 	api("GET /api/profiles/discover", s.discoverProfiles)
 	api("POST /api/profiles/import", s.importProfile)
+	api("GET /api/templates", func(*http.Request) (any, error) { return s.svc.Templates() })
+	api("PUT /api/templates/{name}", func(r *http.Request) (any, error) {
+		in, err := body[templates.Template](r)
+		if err != nil {
+			return nil, err
+		}
+		in.Name = r.PathValue("name")
+		return s.svc.SaveTemplate(in)
+	})
+	api("DELETE /api/templates/{name}", func(r *http.Request) (any, error) { return ok(s.svc.DeleteTemplate(r.PathValue("name"))) })
+	api("POST /api/templates/{name}/run", func(r *http.Request) (any, error) { return s.svc.RunTemplate(r.PathValue("name"), "http") })
 	api("GET /api/backup", func(*http.Request) (any, error) { return s.svc.ExportBackup() })
 	api("POST /api/backup/restore", s.restoreBackup)
 	api("PATCH /api/profiles/{tool}/{name}", s.updateProfile)
