@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -18,7 +20,8 @@ func init() {
 	Register(&Command{Name: "exec", Group: g, Args: "<tool> <name> [flags] [prompt...|-]",
 		Summary: "run one headless task, print the result as JSON\n" +
 			"      flags: --cwd dir --sandbox s --model m --effort e --worktree --instructions s|@file --mcp a,b\n" +
-			"             --retries n --timeout sec --wait-cooldown | --ignore-cooldown", Run: cmdExec})
+			"             --retries n --timeout sec --wait-cooldown | --ignore-cooldown\n" +
+			"             --stream: print the CLI's events as JSON lines while it runs, then one {\"type\":\"aip.result\"} line", Run: cmdExec})
 	Register(&Command{Name: "compare", Group: g, Args: "<tool/name,tool/name,...> [--cwd dir] [--worktree] [--timeout sec] [prompt...|-]",
 		Summary: "run one prompt on each listed profile (2-6) and print the results side by side as JSON;\n" +
 			"      read-only unless --worktree; a profile that cannot run is reported, never replaced", Run: cmdCompare})
@@ -30,7 +33,7 @@ func init() {
 	Register(&Command{Name: "tasks", Group: g, Args: "[--profile p] [--status s] [--limit n] [--json]", Summary: "recent tasks", Run: cmdTasks})
 	Register(&Command{Name: "task", Group: g, Args: "<id> [--events n]", Summary: "task details as JSON", Run: cmdTask})
 	Register(&Command{Name: "cancel", Group: g, Args: "<id>", Summary: "cancel a running task", Run: cmdCancel})
-	Register(&Command{Name: "resume", Group: g, Args: "<id> [prompt...|-]", Summary: "continue a task's session with a new prompt", Run: cmdResume})
+	Register(&Command{Name: "resume", Group: g, Args: "<id> [--stream] [prompt...|-]", Summary: "continue a task's session with a new prompt", Run: cmdResume})
 	Register(&Command{Name: "rerun", Group: g, Args: "<id>", Summary: "run a task again with the same prompt and options", Run: cmdRerun})
 	Register(&Command{Name: "prune", Group: g, Args: "[--days 30]", Summary: "delete finished tasks older than N days", Run: cmdPrune})
 }
@@ -60,6 +63,68 @@ func (env *Env) finishTask(t task.Task, err error) error {
 	return nil
 }
 
+// runTask runs req and prints the task as JSON, or with stream the CLI's events
+// as JSON lines followed by one {"type":"aip.result"} line.
+func (env *Env) runTask(req task.Request, stream bool) error {
+	if !stream {
+		return env.finishTask(env.Svc.StartTask(req, true))
+	}
+	out := json.NewEncoder(env.Stdout)
+	out.SetEscapeHTML(false)
+	t, err := env.Svc.StartTask(req, false)
+	if err != nil {
+		res := map[string]any{"type": "aip.result", "status": "refused", "error": err.Error()}
+		var cd *task.CooldownError
+		if errors.As(err, &cd) {
+			res["errorKind"], res["retryAfterSec"] = cd.Cooldown.Kind, cd.RetryAfterSec
+			if cd.Cooldown.Until != nil {
+				res["retryAt"] = cd.Cooldown.Until
+			}
+		}
+		_ = out.Encode(res)
+		return ExitError{1}
+	}
+	_ = out.Encode(map[string]any{"type": "aip.task", "task": t})
+	var offset int64
+	lastOutput := time.Now()
+	for {
+		lines, next, err := env.Svc.ReadTaskEvents(t.ID, offset)
+		if err != nil {
+			return err
+		}
+		for _, l := range lines {
+			fmt.Fprintln(env.Stdout, l)
+		}
+		if len(lines) > 0 {
+			offset, lastOutput = next, time.Now()
+		}
+		cur, err := env.Svc.Task(t.ID)
+		if err != nil {
+			return err
+		}
+		if cur.Status.Done() {
+			if lines, _, _ := env.Svc.ReadTaskEvents(t.ID, offset); len(lines) > 0 {
+				for _, l := range lines {
+					fmt.Fprintln(env.Stdout, l)
+				}
+			}
+			_ = out.Encode(map[string]any{"type": "aip.result", "status": cur.Status, "task": cur})
+			if cur.Status != task.Succeeded {
+				return ExitError{1}
+			}
+			return nil
+		}
+		// Keeps callers with an idle watchdog from killing a quietly working CLI.
+		if time.Since(lastOutput) >= streamHeartbeat {
+			_ = out.Encode(map[string]any{"type": "aip.heartbeat", "status": cur.Status})
+			lastOutput = time.Now()
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+}
+
+const streamHeartbeat = 30 * time.Second
+
 func cmdExec(env *Env, args []string) error {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	cwd := fs.String("cwd", ".", "")
@@ -73,6 +138,7 @@ func cmdExec(env *Env, args []string) error {
 	worktree := fs.Bool("worktree", false, "")
 	instr := fs.String("instructions", "", "")
 	mcp := fs.String("mcp", "", "")
+	stream := fs.Bool("stream", false, "")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -88,9 +154,9 @@ func cmdExec(env *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return env.finishTask(env.Svc.StartTask(task.Request{Tool: pos[0], Profile: pos[1], Prompt: prompt, Cwd: *cwd,
+	return env.runTask(task.Request{Tool: pos[0], Profile: pos[1], Prompt: prompt, Cwd: *cwd,
 		Sandbox: *sandbox, Model: *model, Effort: *effort, Retries: *retries, IgnoreCooldown: *ignore, WaitCooldown: *waitCD,
-		Worktree: *worktree, Instructions: instructions, MCPServers: splitTags(*mcp), TimeoutSec: *timeout, Source: "cli"}, true))
+		Worktree: *worktree, Instructions: instructions, MCPServers: splitTags(*mcp), TimeoutSec: *timeout, Source: "cli"}, *stream)
 }
 
 // cmdCompare runs one prompt on the listed profiles, waits, and prints every result.
@@ -288,6 +354,7 @@ func cmdResume(env *Env, args []string) error {
 	timeout := fs.Int("timeout", 0, "")
 	ignore := fs.Bool("ignore-cooldown", false, "")
 	waitCD := fs.Bool("wait-cooldown", false, "")
+	stream := fs.Bool("stream", false, "")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -299,8 +366,8 @@ func cmdResume(env *Env, args []string) error {
 	if err != nil {
 		return err
 	}
-	return env.finishTask(env.Svc.StartTask(task.Request{ResumeTask: pos[0], Prompt: prompt, Model: *model, Effort: *effort,
-		IgnoreCooldown: *ignore, WaitCooldown: *waitCD, TimeoutSec: *timeout, Source: "cli"}, true))
+	return env.runTask(task.Request{ResumeTask: pos[0], Prompt: prompt, Model: *model, Effort: *effort,
+		IgnoreCooldown: *ignore, WaitCooldown: *waitCD, TimeoutSec: *timeout, Source: "cli"}, *stream)
 }
 
 func cmdRerun(env *Env, args []string) error {

@@ -150,6 +150,9 @@ Get-Content prompt.md | aip exec codex work --cwd . -       # prompt from stdin
 aip exec claude work --worktree --sandbox workspace-write --cwd E:\repo "Add input validation"
 aip exec claude work --instructions @role.md --mcp docs --cwd . "Update the API docs"
 aip exec codex work --wait-cooldown --cwd . "Long refactor"  # queue on this profile until its limit resets
+aip exec codex work --stream --cwd . -                       # for orchestrators that spawn aip: the CLI's events as JSON lines,
+                                                              # {"type":"aip.heartbeat"} every 30 s of silence, then one {"type":"aip.result"} line;
+                                                              # a profile in cooldown gives {"status":"refused","errorKind":...,"retryAfterSec":...}
 aip changes <id> [--patch]; aip apply <id>; aip discard <id>; aip revert <id>
 aip resume <id> "Now add tests"                               # continue the same session
 aip rerun <id>; aip tasks; aip task <id> --events 50; aip cancel <id>
